@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: 27d7190a9b544f08e2348591958dfe5554f083fb
+          ref: fcaad07ddce74a98067bcf0f9e455cfd9d0160af
           path: lyracore
           persist-credentials: false
       - name: Install pinned Rust and SpacetimeDB
