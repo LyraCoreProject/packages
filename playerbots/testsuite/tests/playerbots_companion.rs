@@ -1267,6 +1267,7 @@ fn playerbots_populated_pb002_runner_state_upgrades_with_objective_and_foregroun
     assert_eq!(pending_before.len(), 1);
     assert!(before["objective"].contains("returnHome"));
     assert!(before["foreground"].contains("cast"));
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     record_inputs(&node);
     let after = runner(&node, &bot);
@@ -1305,6 +1306,7 @@ fn playerbots_canonical_lesser_heal_repair_preserves_changed_definitions() {
     let mut node = Standalone::start("playerbots-companion-seed-repair");
     node.publish_module_bytes(&old_wasm);
     node.assert_call("claim_operator", &[]);
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     record_inputs(&node);
     let effect_target = || {

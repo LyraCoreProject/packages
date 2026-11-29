@@ -1391,6 +1391,7 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
     let customized_rotations = sorted_catalog(&customized, "pkg_playerbots_rotation");
     let customized_kit = sorted_catalog(&customized, "pkg_playerbots_kit");
 
+    crate::support::empty_core_dropped_tables(&defaults);
     defaults.publish_module();
     let migrated_runner = runner(&defaults, &guid);
     defaults.assert_call("playerbots_spawn", &["0", "1200", "1200", "50"]);
@@ -1409,6 +1410,7 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
     let repeated_rotations = sorted_catalog(&defaults, "pkg_playerbots_rotation");
     let repeated_kit = sorted_catalog(&defaults, "pkg_playerbots_kit");
 
+    crate::support::empty_core_dropped_tables(&customized);
     customized.publish_module();
     customized.assert_call("playerbots_spawn", &["0", "1200", "1200", "50"]);
     let preserved_rotations = sorted_catalog(&customized, "pkg_playerbots_rotation");

@@ -275,6 +275,7 @@ fn playerbots_populated_legacy_batches_resume_after_restart_and_replay_idempoten
     node.assert_sql("UPDATE pkg_playerbots_bot SET next_think_micros = 9223372036854775807");
     node.assert_sql("DELETE FROM game_creature_move_schedule");
     let preceding_state = legacy_batch_state(&node, retained);
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let imported = legacy_batch_state(&node, retained);
     let oversized = node.call("playerbots_migrate_legacy_controllers", &[&batch(&guids)]);

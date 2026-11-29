@@ -890,6 +890,7 @@ fn playerbots_provisioning_migrates_populated_pb002_runner_state() {
         .to_ascii_lowercase()
         .contains("movement"));
 
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let upgraded = one(
         &node,
