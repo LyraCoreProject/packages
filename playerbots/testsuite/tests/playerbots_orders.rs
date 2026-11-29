@@ -1958,6 +1958,7 @@ fn playerbots_populated_pb008_state_adds_empty_order_state_without_changing_curr
         .to_ascii_lowercase()
         .contains("some"));
 
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let upgraded_runner = runner(&node, &guid);
     let upgraded_quest = node.query_rows(&format!(
