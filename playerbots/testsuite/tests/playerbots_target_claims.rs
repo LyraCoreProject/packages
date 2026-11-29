@@ -88,6 +88,7 @@ fn additive_claim_index_preserves_existing_runner_state() {
     let retained = format!("SELECT character_guid, generation, objective, chosen, recovery FROM pkg_playerbots_runner WHERE character_guid = {guid}");
     let before = node.query_rows(&retained);
     assert_eq!(before.len(), 1);
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     assert_eq!(
         node.query_rows(&retained),
