@@ -1765,8 +1765,6 @@ fn level_gap_snapshot(node: &Standalone, guid: &str) -> serde_json::Value {
         "sources": node.query_rows(&format!("SELECT guid, entry, level, health, max_health, dead, map_id, instance_id, x, y, z FROM game_world_entity WHERE entry = {LEVEL_GAP_SOURCE_ENTRY}")),
         "spawns": node.query_rows(&format!("SELECT guid, entry, map_id, x, y, z, life_seq FROM game_creature_spawn WHERE entry = {LEVEL_GAP_SOURCE_ENTRY}")),
         "kills": node.query_rows(&format!("SELECT * FROM pkg_playerbots_acceptance_level_gap_kill WHERE character_guid = {guid}")),
-        "xp_events": node.query_rows("SELECT killed_guid, total_exp, is_kill, created_at FROM game_xp_event"),
-        "levelups": node.query_rows("SELECT new_level, created_at FROM game_levelup_event"),
     })
 }
 

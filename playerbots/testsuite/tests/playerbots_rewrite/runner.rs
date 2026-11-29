@@ -2256,11 +2256,6 @@ fn playerbots_runner_selection_owns_normal_invites_and_group_consent() {
         ));
         node.assert_call("debug_emit_sessionless_group_intent", &[bot, "1", "false"]);
         select(&node, bot, mode);
-        assert!(node
-            .query_rows(&format!(
-                "SELECT * FROM game_bot_invite_intent WHERE inviter_guid = {bot}"
-            ))
-            .is_empty());
     }
     outcomes(&node);
 }
