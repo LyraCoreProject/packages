@@ -694,7 +694,7 @@ pub fn playerbots_companion_acceptance_realm_stage(
             id: membership_revision,
             group_id: GROUP,
             character_guid: guid,
-            owner_identity: Identity::ZERO,
+            owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
             raid_slot: 0,
         });
         partitions.insert(realm_partition(guid, membership_revision));
