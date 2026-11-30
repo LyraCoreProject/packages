@@ -398,13 +398,17 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
         assert_eq!(after[runner]["movement_due_micros"], i64::MAX.to_string());
         assert_eq!(after[runner]["path_pending"], "false");
     }
-    // The pinned predecessor lacks watched-faction selection, rest display state and drunk value.
+    // The pinned predecessor lacks watched-faction selection, rest display state, drunk value,
+    // the Show Helm and Show Cloak flags and the PvP flags.
     let mut expected_characters = before["character"].clone();
     for character in expected_characters.as_array_mut().unwrap() {
         for (field, default) in [
             ("watched_faction_index", "-1"),
             ("rest_state", "0"),
             ("drunk_value", "0"),
+            ("hide_equipment_flags", "0"),
+            ("pvp_flagged", "false"),
+            ("pvp_desired", "false"),
         ] {
             assert!(character
                 .as_object_mut()
@@ -414,13 +418,16 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
         }
     }
     assert_eq!(expected_characters, after["character"], "character");
-    // Its casts lack Item targets, Item cooldown overrides and cast Items.
+    // Its casts lack Item targets, Item cooldown overrides, cast Items, the cast's start time and
+    // the full cast time that caps a pushback.
     let mut expected_casts = before["pending_cast"].clone();
     for cast in expected_casts.as_array_mut().unwrap() {
         for (field, default) in [
             ("item_target_guid", "0"),
             ("cooldown_category", "(none = ())"),
             ("cast_item_guid", "0"),
+            ("began_at_micros", "0"),
+            ("cast_time_ms", "0"),
         ] {
             assert!(cast
                 .as_object_mut()
