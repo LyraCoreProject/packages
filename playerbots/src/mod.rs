@@ -190,7 +190,7 @@ pub struct PlayerbotsBot {
 }
 
 // A despawned bot takes its roster row with it. The row is keyed by `character_guid`, so the
-// indexed delete is the whole sweep. Delete-only: the row carries no owner identity to restamp.
+// indexed delete is the whole sweep.
 crate::character_owned!(delete, fn sweep_delete_pkg_playerbots_bot(ctx, character_guid) {
     let bots = ctx.db.pkg_playerbots_bot();
     for bot in bots.by_character().filter(&character_guid).collect::<Vec<_>>() {
