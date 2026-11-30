@@ -148,7 +148,7 @@ pub(crate) fn apply_command(
             else {
                 return crate::actor::CommandOutcome::MissingBot;
             };
-            stay_at(&me)
+            stay_at(&me, crate::actor::position(ctx, &me))
         }
         ASSIST => CompanionOrder::Assist(AssistOrder {
             member_guid: admitted.command.authority_member_guid,
@@ -249,13 +249,13 @@ pub(crate) fn apply_command(
     outcome
 }
 
-fn stay_at(me: &WorldEntity) -> CompanionOrder {
+fn stay_at(me: &WorldEntity, at: crate::actor::Position) -> CompanionOrder {
     CompanionOrder::Stay(StayOrder {
         map_id: me.map_id,
         instance_id: me.instance_id,
-        x: me.x,
-        y: me.y,
-        z: me.z,
+        x: at.x,
+        y: at.y,
+        z: at.z,
     })
 }
 

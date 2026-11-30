@@ -1813,11 +1813,12 @@ fn inspect(
     if admission_kind == AdmissionKind::Available {
         crate::actor::quest_acceptance(ctx, &character, &template)
             .map_err(AdmissionRefusal::Ineligible)?;
+        let at = crate::actor::position(ctx, &character);
         if !quest.start_destinations.is_empty()
             && !quest.start_destinations.iter().any(|destination| {
                 (destination.map_id, destination.instance_id)
                     == (character.map_id, character.instance_id)
-                    && (destination.x - character.x).hypot(destination.y - character.y)
+                    && (destination.x - at.x).hypot(destination.y - at.y)
                         <= AVAILABLE_QUEST_RADIUS_YD
             })
         {

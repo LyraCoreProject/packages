@@ -85,7 +85,7 @@ pub(super) fn party(
     }))
 }
 
-fn distance_sq(me: &crate::tables::WorldEntity, unit: &crate::actor::PartyUnitFacts) -> f32 {
+fn distance_sq(me: crate::actor::Position, unit: &crate::actor::PartyUnitFacts) -> f32 {
     (me.x - unit.x).powi(2) + (me.y - unit.y).powi(2) + (me.z - unit.z).powi(2)
 }
 
@@ -99,6 +99,7 @@ fn follow(
     party: &Party,
     member_guid: Option<u64>,
     me: &crate::tables::WorldEntity,
+    me_at: crate::actor::Position,
     objective: u64,
 ) -> ActionNode {
     let Some((member_guid, member)) = member_guid.and_then(|guid| {
@@ -112,7 +113,7 @@ fn follow(
         return node(Action::Hold, Reason::Follow, 100, objective);
     };
     if (member.map_id, member.instance_id) != (me.map_id, me.instance_id)
-        || distance_sq(me, member) <= 3.05 * 3.05
+        || distance_sq(me_at, member) <= 3.05 * 3.05
     {
         return node(Action::Hold, Reason::Follow, 100, objective);
     }
@@ -183,7 +184,8 @@ pub(super) fn strategy(
     retained_fight_target: Option<u64>,
     retained_buff_target: Option<u64>,
 ) -> Result<CompanionSelection, RoleReadError> {
-    let follow = follow(party, follow_member_guid, me, objective);
+    let me_at = crate::actor::position(ctx, me);
+    let follow = follow(party, follow_member_guid, me, me_at, objective);
     let support = class_behavior::support(
         ctx,
         bot,
