@@ -1,4 +1,8 @@
 #![cfg(feature = "debug_reducers")]
+#![expect(
+    clippy::disallowed_fields,
+    reason = "debug fixtures stage and assert stored rows"
+)]
 
 use crate::tables::game_nav_chunk;
 use crate::tables::game_terrain_chunk;

@@ -107,6 +107,14 @@ jobs:
       - name: Compile every Package against the required Core revision
         run: ./collection/.github/check-core-tip.sh "$GITHUB_WORKSPACE/lyracore"
 
+      # Core's clippy.toml refuses WorldEntity's stored position columns; only that lint fails here.
+      - name: Refuse Package reads of a unit's stored position
+        run: |
+          ./collection/.github/check-core-tip.sh "$GITHUB_WORKSPACE/lyracore" \
+            cargo +1.97.1 clippy --manifest-path "$GITHUB_WORKSPACE/lyracore/Cargo.toml" \
+            -p lyracore-module --lib --features=debug_reducers -- -A clippy::all \
+            -D clippy::disallowed_fields
+
   package-api-tag:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [module, datascripts, package-api-exemptions]

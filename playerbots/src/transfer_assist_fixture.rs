@@ -1,4 +1,8 @@
 #![cfg(feature = "debug_reducers")]
+#![expect(
+    clippy::disallowed_fields,
+    reason = "debug fixtures stage and assert stored rows"
+)]
 
 //! Source inputs for the post-arrival Assist witness.
 

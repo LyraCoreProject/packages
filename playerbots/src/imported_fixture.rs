@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_fields,
+    reason = "debug fixtures stage and assert stored rows"
+)]
+
 use crate::tables::{game_config, game_start_position, game_world_entity};
 use spacetimedb::{reducer, table, ReducerContext, SpacetimeType, Table};
 

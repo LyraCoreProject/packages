@@ -2268,6 +2268,10 @@ pub(crate) fn wander_offset(character_guid: u64, window: i64) -> (f32, f32) {
 /// One movement leg toward `dest`, stopping `stand_off` yards short of it, capped at what the bot
 /// can cover before it next thinks. Writes the same `game_creature_spline` row every creature leg
 /// writes, so the Gateway relays it through the one movement path it already has.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "a leg starts where its mover is stored, as `emit_creature_leg` starts it"
+)]
 pub(super) fn walk_toward(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
@@ -2339,6 +2343,10 @@ pub(crate) fn step_length(distance: f32, stand_off: f32, speed: f32, interval_mi
 
 /// Write a position and everything the spatial indexes derive from it. One place, so a move can
 /// never leave the grid columns naming a cell the entity is no longer in.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "this writes the stored position"
+)]
 fn place(entity: &mut crate::tables::WorldEntity, x: f32, y: f32, z: f32) {
     let (grid_x, grid_y) = lyracore_shared::spatial::grid_cell(x, y);
     entity.x = x;
