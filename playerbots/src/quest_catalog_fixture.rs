@@ -1351,19 +1351,17 @@ fn reward_prerequisite(ctx: &ReducerContext, guid: u64, quest_entry: u32) -> Res
     {
         return Ok(());
     }
-    let owner_identity = ctx
-        .db
+    ctx.db
         .game_world_entity()
         .guid()
         .find(guid)
-        .ok_or("Character missing")?
-        .owner_identity;
+        .ok_or("Character missing")?;
     crate::tables::CharacterQuest::insert(
         ctx,
         crate::tables::CharacterQuest {
             id: 0, // Core allocates per-Character quest-log ids.
             character_guid: guid,
-            owner_identity,
+            owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
             quest_entry,
             counts: Vec::new(),
             rewarded: true,
@@ -2637,7 +2635,7 @@ pub fn playerbots_quest_fixture_active_log_overflow(
             crate::tables::CharacterQuest {
                 id: 0,
                 character_guid: exemplar.character_guid,
-                owner_identity: exemplar.owner_identity,
+                owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
                 quest_entry,
                 counts: Vec::new(),
                 rewarded: false,
