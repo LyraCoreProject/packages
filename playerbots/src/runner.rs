@@ -1007,12 +1007,15 @@ fn geometry_revision(ctx: &ReducerContext, map: u32) -> Option<u64> {
     crate::actor::movement::coverage_generation(ctx, map)
 }
 
-fn distance(me: &crate::tables::WorldEntity, dest: &Destination) -> f32 {
-    ((me.x - dest.x).powi(2) + (me.y - dest.y).powi(2) + (me.z - dest.z).powi(2)).sqrt()
+/// How far the bot is from `dest`, where its leg has taken it.
+fn distance(ctx: &ReducerContext, me: &crate::tables::WorldEntity, dest: &Destination) -> f32 {
+    let at = crate::actor::position(ctx, me);
+    ((at.x - dest.x).powi(2) + (at.y - dest.y).powi(2) + (at.z - dest.z).powi(2)).sqrt()
 }
 
 fn companion_destination(
     me: &crate::tables::WorldEntity,
+    me_at: crate::actor::Position,
     party: &super::companion::Party,
     order: Option<&super::orders::CompanionOrderState>,
 ) -> Option<Destination> {
@@ -1031,9 +1034,9 @@ fn companion_destination(
             return Some(Destination {
                 map_id: me.map_id,
                 instance_id: me.instance_id,
-                x: me.x,
-                y: me.y,
-                z: me.z,
+                x: me_at.x,
+                y: me_at.y,
+                z: me_at.z,
                 geometry_revision: None,
             });
         }
@@ -1059,9 +1062,9 @@ fn companion_destination(
             member.partition.map(|partition| Destination {
                 map_id: partition.map_id,
                 instance_id: partition.instance_id,
-                x: me.x,
-                y: me.y,
-                z: me.z,
+                x: me_at.x,
+                y: me_at.y,
+                z: me_at.z,
                 geometry_revision: None,
             })
         })
@@ -1076,6 +1079,7 @@ fn objective(
     state: &mut PlayerbotsRunner,
     now: i64,
 ) -> bool {
+    let me_at = crate::actor::position(ctx, me);
     state.deferred_destinations.retain(|d| d.until_micros > now);
     let returning_home = state.objective.as_ref().is_some_and(|objective| {
         objective.kind == ObjectiveKind::ReturnHome
@@ -1085,7 +1089,7 @@ fn objective(
                 objective.destination.map_id,
                 objective.destination.instance_id,
             ) == (me.map_id, me.instance_id)
-            && distance(me, &objective.destination) > 2.05
+            && distance(ctx, me, &objective.destination) > 2.05
             && state.foreground.as_ref().is_some_and(|foreground| {
                 foreground.candidate.id.action == Action::Move(MoveTarget::Home)
                     && foreground.candidate.id.reason == Reason::ReturnHome
@@ -1185,7 +1189,7 @@ fn objective(
             super::quest_catalog::clear_retained(ctx, bot.character_guid);
         }
         let (kind, leader_guid, mut destination) = if let Some(party) = party {
-            let destination = companion_destination(me, party, order).or_else(|| {
+            let destination = companion_destination(me, me_at, party, order).or_else(|| {
                 state
                     .objective
                     .as_ref()
@@ -1201,9 +1205,9 @@ fn objective(
                 destination.unwrap_or(Destination {
                     map_id: me.map_id,
                     instance_id: me.instance_id,
-                    x: me.x,
-                    y: me.y,
-                    z: me.z,
+                    x: me_at.x,
+                    y: me_at.y,
+                    z: me_at.z,
                     geometry_revision: geometry_revision(ctx, me.map_id),
                 }),
             )
@@ -1357,15 +1361,16 @@ fn observe(
                 from_x,
                 from_y,
             }) => {
-                let advanced = (me.x - *from_x).powi(2) + (me.y - *from_y).powi(2) > 0.05 * 0.05;
-                let arrived = distance(me, destination) <= 2.05;
+                let at = crate::actor::position(ctx, me);
+                let advanced = (at.x - *from_x).powi(2) + (at.y - *from_y).powi(2) > 0.05 * 0.05;
+                let arrived = distance(ctx, me, destination) <= 2.05;
                 if advanced || arrived {
                     state.last_stall_check_micros = now;
                     state.retry_count = 0;
                     state.movement_progress = Some(MovementProgress {
                         observed_micros: now,
-                        x: me.x,
-                        y: me.y,
+                        x: at.x,
+                        y: at.y,
                         arrived,
                     });
                     if let Some(o) = &mut state.objective {
@@ -1383,8 +1388,8 @@ fn observe(
                         }
                     }
                 }
-                *from_x = me.x;
-                *from_y = me.y;
+                *from_x = at.x;
+                *from_y = at.y;
                 if arrived {
                     state.foreground = None;
                 }
@@ -1878,7 +1883,7 @@ fn run(
     let quest_wait = super::quest_catalog::active_wait_until(ctx, me.guid);
     let partition_ok = (destination.map_id, destination.instance_id) == (me.map_id, me.instance_id);
     let stop_distance = if party.is_some() { 3.05 } else { 2.05 };
-    let at_destination = partition_ok && distance(&me, &destination) <= stop_distance;
+    let at_destination = partition_ok && distance(ctx, &me, &destination) <= stop_distance;
     let grind_target = if party.is_none()
         && !quest_objective
         && !quest_read_limited
@@ -2033,7 +2038,7 @@ fn run(
     });
     let at_safe_destination = safe_destination.as_ref().is_none_or(|safe| {
         (safe.map_id, safe.instance_id) == (me.map_id, me.instance_id)
-            && distance(&me, safe) <= 2.05
+            && distance(ctx, &me, safe) <= 2.05
     });
     let mut survival = if partition_ok
         && ((!quest_objective && !at_destination) || (quest_objective && !at_safe_destination))
@@ -2365,6 +2370,7 @@ fn run(
     let mut transfer_recovery_settled = arrival.is_some_and(|checkpoint| {
         !super::transfer::requires_recovery(checkpoint)
             || super::transfer::companion_recovery_complete(
+                ctx,
                 checkpoint,
                 state.objective.as_ref(),
                 party.as_ref(),
@@ -2889,12 +2895,13 @@ fn execute(
                     .game_world_entity()
                     .guid()
                     .find(guid)
-                    .map(|e| Destination {
+                    .map(|e| (crate::actor::position(ctx, &e), e))
+                    .map(|(at, e)| Destination {
                         map_id: e.map_id,
                         instance_id: e.instance_id,
-                        x: e.x,
-                        y: e.y,
-                        z: e.z,
+                        x: at.x,
+                        y: at.y,
+                        z: at.z,
                         geometry_revision: geometry_revision(ctx, e.map_id),
                     }),
                 MoveTarget::GameObject(guid) => {
@@ -2955,6 +2962,7 @@ fn execute(
             };
             state.path_pending = true;
             state.route_expansions = 0;
+            let from = crate::actor::position(ctx, me);
             state.foreground = Some(Foreground {
                 candidate,
                 generation: state.generation,
@@ -2963,8 +2971,8 @@ fn execute(
                 started_micros: now,
                 running: Running::Movement(MovementRun {
                     destination: dest,
-                    from_x: me.x,
-                    from_y: me.y,
+                    from_x: from.x,
+                    from_y: from.y,
                 }),
             });
             state.movement_due_micros = due;

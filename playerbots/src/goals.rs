@@ -806,7 +806,13 @@ fn neighbour_facts(
         guid: other.guid,
         is_player: other.is_player(),
         dead: other.dead,
-        distance_yd: distance_2d(me.x, me.y, other.x, other.y),
+        distance_yd: {
+            let (from, to) = (
+                crate::actor::position(ctx, me),
+                crate::actor::position(ctx, other),
+            );
+            distance_2d(from.x, from.y, to.x, to.y)
+        },
         // `character_by_guid` is the in-transit fence, so a Character half-way across a Shard
         // boundary answers nothing and is not invited.
         same_team: crate::actor::character_by_guid(ctx, other.guid)
@@ -844,7 +850,7 @@ fn invite_a_fellow_quester(
         return;
     };
     let my_quests: Vec<u32> = active.iter().map(|cq| cq.quest_entry).collect();
-    let fellow = pick_near(me, sight, pick_salt(ctx, me.guid), |other| {
+    let fellow = pick_near(ctx, me, sight, pick_salt(ctx, me.guid), |other| {
         // `is_player` is asked twice on purpose: once here, so a sight list that is mostly
         // creatures never pays for the reads below, and once inside the rule, where it belongs.
         other.is_player()
@@ -948,11 +954,12 @@ fn live_target_is_available(
     character_guid: u64,
     target: &crate::tables::WorldEntity,
 ) -> bool {
+    let at = crate::actor::position(ctx, target);
     let entitlement = crate::actor::death_entitlement(
         ctx,
         target.guid,
-        target.x,
-        target.y,
+        at.x,
+        at.y,
         target.map_id,
         target.instance_id,
     );
@@ -995,9 +1002,15 @@ fn combat_target(
         }
     }
     let party_guids: &[u64] = party.map(|p| p.members.as_slice()).unwrap_or(&[]);
-    for candidate in
-        crate::actor::entities_near(ctx, me.map_id, me.instance_id, me.x, me.y, ASSIST_RADIUS_YD)
-    {
+    let me_at = crate::actor::position(ctx, me);
+    for candidate in crate::actor::entities_near(
+        ctx,
+        me.map_id,
+        me.instance_id,
+        me_at.x,
+        me_at.y,
+        ASSIST_RADIUS_YD,
+    ) {
         if candidate.is_player() || candidate.dead || candidate.owner_guid != 0 {
             continue;
         }
@@ -1036,8 +1049,12 @@ fn fight(
         // Nothing chases for a PLAYER-typed entity, so a bot that pulled from range would stand
         // there swinging at nothing. Close first, cast second.
         if let Ok(enemy) = crate::actor::live_entity(ctx, target) {
-            if distance_2d(me.x, me.y, enemy.x, enemy.y) > MELEE_RANGE_YD {
-                walk_toward(ctx, me, (enemy.x, enemy.y, enemy.z), MELEE_RANGE_YD, true);
+            let (me_at, enemy_at) = (
+                crate::actor::position(ctx, me),
+                crate::actor::position(ctx, &enemy),
+            );
+            if distance_2d(me_at.x, me_at.y, enemy_at.x, enemy_at.y) > MELEE_RANGE_YD {
+                walk_toward(ctx, me, enemy_at.point(), MELEE_RANGE_YD, true);
             }
         }
     }
@@ -1391,7 +1408,8 @@ fn quest(
     now: i64,
 ) -> Option<u8> {
     let home = (bot.home_x, bot.home_y, bot.home_z);
-    if distance_2d(me.x, me.y, home.0, home.1) > QUEST_LEASH_YD {
+    let me_at = crate::actor::position(ctx, me);
+    if distance_2d(me_at.x, me_at.y, home.0, home.1) > QUEST_LEASH_YD {
         // The walk back inside the leash is bounded and self-resolving, so it neither opens the
         // clock nor stops it. The tick is simply not one the clock has an opinion about — and
         // because the warning is latched rather than windowed, one owed on the way past is still
@@ -1400,8 +1418,14 @@ fn quest(
         walk_toward(ctx, me, home, HOME_ARRIVAL_YD, true);
         return Some(goal::QUEST_TRAVEL);
     }
-    let sight =
-        crate::actor::entities_near(ctx, me.map_id, me.instance_id, me.x, me.y, QUEST_SIGHT_YD);
+    let sight = crate::actor::entities_near(
+        ctx,
+        me.map_id,
+        me.instance_id,
+        me_at.x,
+        me_at.y,
+        QUEST_SIGHT_YD,
+    );
 
     let log = quest_log(ctx, me.guid);
     let active: Vec<&crate::tables::CharacterQuest> = log
@@ -1590,7 +1614,7 @@ fn work_quest(
     stuck: bool,
 ) -> Option<QuestStep> {
     if let Some(entry) = kill_target_entry(ctx, cq) {
-        let target = pick_near(me, sight, pick_salt(ctx, me.guid), |e| {
+        let target = pick_near(ctx, me, sight, pick_salt(ctx, me.guid), |e| {
             !e.is_player()
                 && !e.dead
                 && e.entry == entry
@@ -1637,10 +1661,10 @@ fn hand_it_back(
     sight: &[crate::tables::WorldEntity],
     stuck: bool,
 ) -> Option<QuestStep> {
-    let ender = nearest(me, sight, |e| {
+    let ender = nearest(ctx, me, sight, |e| {
         !e.is_player()
             && !e.dead
-            && talkable(me, e)
+            && talkable(ctx, me, e)
             && offers(ctx, e.entry, quest_entry, crate::actor::quest_role::END)
     });
     let Some(ender) = ender else {
@@ -1648,7 +1672,8 @@ fn hand_it_back(
             return None;
         }
         let hub = quest_hub(ctx, bot).unwrap_or((bot.home_x, bot.home_y, bot.home_z));
-        if distance_2d(me.x, me.y, hub.0, hub.1) <= HOME_ARRIVAL_YD {
+        let me_at = crate::actor::position(ctx, me);
+        if distance_2d(me_at.x, me_at.y, hub.0, hub.1) <= HOME_ARRIVAL_YD {
             return None;
         }
         // Speculative: the ender MIGHT be at the hub. The bot has no way to know until it arrives,
@@ -1657,14 +1682,12 @@ fn hand_it_back(
         walk_toward(ctx, me, hub, HOME_ARRIVAL_YD, true);
         return Some(QuestStep::no_progress(goal::QUEST_TRAVEL));
     };
-    if distance_2d(me.x, me.y, ender.x, ender.y) > INTERACT_RANGE_YD {
-        walk_toward(
-            ctx,
-            me,
-            (ender.x, ender.y, ender.z),
-            INTERACT_STAND_OFF_YD,
-            true,
-        );
+    let (me_at, ender_at) = (
+        crate::actor::position(ctx, me),
+        crate::actor::position(ctx, ender),
+    );
+    if distance_2d(me_at.x, me_at.y, ender_at.x, ender_at.y) > INTERACT_RANGE_YD {
+        walk_toward(ctx, me, ender_at.point(), INTERACT_STAND_OFF_YD, true);
         return Some(QuestStep::no_progress(goal::QUEST_TRAVEL));
     }
     // Reward index 0: this Package takes the quest's guaranteed rewards and the first of any
@@ -1713,20 +1736,18 @@ fn take_a_quest(
     now: i64,
 ) -> Option<QuestStep> {
     let reach = entries_within_reach(ctx, me, bot);
-    let giver = nearest(me, sight, |e| {
+    let giver = nearest(ctx, me, sight, |e| {
         !e.is_player()
             && !e.dead
-            && talkable(me, e)
+            && talkable(ctx, me, e)
             && !open_quests_of(ctx, me, e.entry, &reach).is_empty()
     })?;
-    if distance_2d(me.x, me.y, giver.x, giver.y) > INTERACT_RANGE_YD {
-        walk_toward(
-            ctx,
-            me,
-            (giver.x, giver.y, giver.z),
-            INTERACT_STAND_OFF_YD,
-            true,
-        );
+    let (me_at, giver_at) = (
+        crate::actor::position(ctx, me),
+        crate::actor::position(ctx, giver),
+    );
+    if distance_2d(me_at.x, me_at.y, giver_at.x, giver_at.y) > INTERACT_RANGE_YD {
+        walk_toward(ctx, me, giver_at.point(), INTERACT_STAND_OFF_YD, true);
         return Some(QuestStep::no_progress(goal::QUEST_TRAVEL));
     }
     for quest_entry in open_quests_of(ctx, me, giver.entry, &reach) {
@@ -1734,7 +1755,7 @@ fn take_a_quest(
             Ok(()) => {
                 // Bookmark the giver, not the bot: the bot is standing within interaction range of
                 // it, but the giver is the thing that will still be here when the quest is done.
-                record_quest_hub(ctx, me.guid, (giver.x, giver.y, giver.z), now);
+                record_quest_hub(ctx, me.guid, giver_at.point(), now);
                 spacetimedb::log::info!(
                     "playerbots: bot {} accepted quest {quest_entry} from creature {}",
                     me.guid,
@@ -1962,7 +1983,7 @@ fn grind(
     personality: &PlayerbotsPersonality,
     sight: &[crate::tables::WorldEntity],
 ) -> Option<QuestStep> {
-    let victim = pick_near(me, sight, pick_salt(ctx, me.guid), |target| {
+    let victim = pick_near(ctx, me, sight, pick_salt(ctx, me.guid), |target| {
         grind_target_is_worthwhile(ctx, me, target)
             && !crate::actor::is_friendly(ctx, me.faction_template, target.faction_template)
             && live_target_is_available(ctx, me.guid, target)
@@ -1985,10 +2006,11 @@ fn take_what_the_kill_left(
     sight: &[crate::tables::WorldEntity],
     wanted: &[u32],
 ) {
-    for corpse in sight
-        .iter()
-        .filter(|e| e.dead && !e.is_player() && distance_2d(me.x, me.y, e.x, e.y) <= LOOT_RANGE_YD)
-    {
+    let me_at = crate::actor::position(ctx, me);
+    for corpse in sight.iter().filter(|e| {
+        let at = crate::actor::position(ctx, e);
+        e.dead && !e.is_player() && distance_2d(me_at.x, me_at.y, at.x, at.y) <= LOOT_RANGE_YD
+    }) {
         let recipients = crate::actor::corpse_eligible_recipients(ctx, corpse.guid);
         if !crate::actor::corpse_eligible_for_access(&recipients, me.guid) {
             continue;
@@ -2085,17 +2107,20 @@ fn offers(ctx: &ReducerContext, entry: u32, quest_entry: u32, role: u8) -> bool 
 
 /// The closest entity in `sight` that `wanted` accepts.
 fn nearest<'a>(
+    ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
     sight: &'a [crate::tables::WorldEntity],
     mut wanted: impl FnMut(&crate::tables::WorldEntity) -> bool,
 ) -> Option<&'a crate::tables::WorldEntity> {
+    let me_at = crate::actor::position(ctx, me);
     sight
         .iter()
         .filter(|e| e.guid != me.guid && wanted(e))
         .fold(
             None,
             |best: Option<(&crate::tables::WorldEntity, f32)>, e| {
-                let d = distance_2d(me.x, me.y, e.x, e.y);
+                let at = crate::actor::position(ctx, e);
+                let d = distance_2d(me_at.x, me_at.y, at.x, at.y);
                 match best {
                     Some((_, bd)) if bd <= d => best,
                     _ => Some((e, d)),
@@ -2108,8 +2133,13 @@ fn nearest<'a>(
 /// A giver or ender a bot can talk to from the ground it walks on. The core's accept and turn-in
 /// gates measure the full 3D distance (10 yd), while the walk only closes the 2D gap, so a
 /// creature on an upper floor or a ledge would be walked to and then refused every tick.
-fn talkable(me: &crate::tables::WorldEntity, e: &crate::tables::WorldEntity) -> bool {
-    (e.z - me.z).abs() <= INTERACT_RANGE_YD
+fn talkable(
+    ctx: &ReducerContext,
+    me: &crate::tables::WorldEntity,
+    e: &crate::tables::WorldEntity,
+) -> bool {
+    (crate::actor::position(ctx, e).z - crate::actor::position(ctx, me).z).abs()
+        <= INTERACT_RANGE_YD
 }
 
 /// How many of the nearest candidates a bot chooses between. Three is enough that twenty-five
@@ -2121,15 +2151,20 @@ pub(super) const PICK_AMONG_NEAREST: usize = 3;
 /// bot's guid mixed with the time window, so two bots on the same spot choose differently and one
 /// bot keeps its choice for a few seconds rather than flipping every tick.
 fn pick_near<'a>(
+    ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
     sight: &'a [crate::tables::WorldEntity],
     salt: u64,
     mut wanted: impl FnMut(&crate::tables::WorldEntity) -> bool,
 ) -> Option<&'a crate::tables::WorldEntity> {
+    let me_at = crate::actor::position(ctx, me);
     let mut candidates: Vec<(&crate::tables::WorldEntity, f32)> = sight
         .iter()
         .filter(|e| e.guid != me.guid && wanted(e))
-        .map(|e| (e, distance_2d(me.x, me.y, e.x, e.y)))
+        .map(|e| {
+            let at = crate::actor::position(ctx, e);
+            (e, distance_2d(me_at.x, me_at.y, at.x, at.y))
+        })
         .collect();
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
     let n = candidates.len().min(PICK_AMONG_NEAREST);
@@ -2173,15 +2208,16 @@ fn follow_across_partitions(
     let Ok(mut moved) = crate::actor::live_entity(ctx, me.guid) else {
         return false;
     };
+    let leader_at = crate::actor::position(ctx, leader);
     moved.map_id = leader.map_id;
     moved.instance_id = leader.instance_id;
-    place(&mut moved, leader.x, leader.y, leader.z);
+    place(&mut moved, leader_at.x, leader_at.y, leader_at.z);
     moved.update(ctx);
     if let Some(mut character) = crate::actor::character_by_guid(ctx, me.guid) {
         character.map_id = leader.map_id;
-        character.x = leader.x;
-        character.y = leader.y;
-        character.z = leader.z;
+        character.x = leader_at.x;
+        character.y = leader_at.y;
+        character.z = leader_at.z;
         ctx.db.game_character().guid().update(character);
     }
     true
@@ -2191,16 +2227,14 @@ fn follow_leader(ctx: &ReducerContext, me: &crate::tables::WorldEntity, leader_g
     let Ok(leader) = crate::actor::live_entity(ctx, leader_guid) else {
         return;
     };
-    if distance_2d(me.x, me.y, leader.x, leader.y) <= FOLLOW_RANGE_YD {
+    let (me_at, leader_at) = (
+        crate::actor::position(ctx, me),
+        crate::actor::position(ctx, &leader),
+    );
+    if distance_2d(me_at.x, me_at.y, leader_at.x, leader_at.y) <= FOLLOW_RANGE_YD {
         return;
     }
-    walk_toward(
-        ctx,
-        me,
-        (leader.x, leader.y, leader.z),
-        FOLLOW_STAND_OFF_YD,
-        true,
-    );
+    walk_toward(ctx, me, leader_at.point(), FOLLOW_STAND_OFF_YD, true);
 }
 
 /// An ungrouped bot mills about near its home point, so a realm with bots in it looks inhabited
