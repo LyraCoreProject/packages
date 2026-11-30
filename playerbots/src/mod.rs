@@ -16,7 +16,7 @@
 //! at a reducer the new wasm no longer has — the bots then stand still with nothing in the log to
 //! say why. With no Package-owned schedule row there is nothing a republish can break.
 
-use spacetimedb::{reducer, table, Identity, ReducerContext, Table};
+use spacetimedb::{reducer, table, ReducerContext, Table};
 
 mod actions;
 mod capacity;
@@ -780,7 +780,7 @@ fn spawn_one(
     character.home_z = z;
     let character = chars.guid().update(character);
     let account_id = character.account_id;
-    let entity = crate::package::character::build_player_entity(ctx, &character, Identity::ZERO);
+    let entity = crate::package::character::build_player_entity(ctx, &character);
     entity.insert(ctx);
 
     let (flee_at_pct, heal_at_pct) = role_personality_defaults(role);

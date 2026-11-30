@@ -2250,7 +2250,7 @@ fn stage_level_gap_sources(
 }
 
 fn stage_level_gap_history(ctx: &ReducerContext, character_guid: u64) -> Result<(), String> {
-    let owner_identity = crate::actor::live_entity(ctx, character_guid)?.owner_identity;
+    crate::actor::live_entity(ctx, character_guid)?;
     let quests = ctx.db.game_character_quest();
     for quest_entry in [783, 7, 5261, 33, 18, 3903, 3904, 3905] {
         for row in quests
@@ -2265,7 +2265,7 @@ fn stage_level_gap_history(ctx: &ReducerContext, character_guid: u64) -> Result<
             crate::tables::CharacterQuest {
                 id: 0,
                 character_guid,
-                owner_identity,
+                owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
                 quest_entry,
                 counts: Vec::new(),
                 rewarded: true,
