@@ -1371,6 +1371,7 @@ pub fn playerbots_fixture_roles_record_only_attack(
             leash_x: 0.0,
             leash_y: 0.0,
             swing_error: 0,
+            swing_check_ms: 0,
         },
     );
     runner_due_for(ctx, guid)?;
