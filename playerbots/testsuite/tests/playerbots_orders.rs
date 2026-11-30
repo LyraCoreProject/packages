@@ -379,6 +379,23 @@ where
         .unwrap()
 }
 
+/// Wait until the unit's stored position reaches the end of its current movement leg.
+fn wait_for_leg_end(node: &Standalone, guid: &str) {
+    let Some(leg) = movement_leg(node, guid) else {
+        return;
+    };
+    let (end_x, end_y) = (
+        leg["dx"].parse::<f32>().unwrap(),
+        leg["dy"].parse::<f32>().unwrap(),
+    );
+    assert!(poll_until(POLL_TIMEOUT, || {
+        let position = entity(node, guid);
+        let dx = position["x"].parse::<f32>().unwrap() - end_x;
+        let dy = position["y"].parse::<f32>().unwrap() - end_y;
+        dx.hypot(dy) <= 0.1
+    }));
+}
+
 fn wait_for_melee_range(node: &Standalone, guid: &str, target: &str) {
     assert!(poll_until(POLL_TIMEOUT, || {
         let position = entity(node, guid);
@@ -925,6 +942,9 @@ fn playerbots_assist_uses_only_the_named_members_actual_fight() {
     assert!(order(node, &fixture.warrior)["last_outcome"]
         .to_ascii_lowercase()
         .contains("targetunavailable"));
+    // The follow leg toward the leader ends out of the target's reach, so the recovered order
+    // must approach again.
+    wait_for_leg_end(node, &fixture.warrior);
     node.assert_call("playerbots_fixture_orders_restore_target", &[chosen]);
     select_and_engage(node, &fixture.leader, chosen);
     pass(node, &fixture.warrior);
@@ -1662,6 +1682,9 @@ fn playerbots_record_only_runtime_refusal_preserves_gameplay() {
         "playerbots_fixture_orders_remove_member_body",
         &[&fixture.leader],
     );
+    // Core's melee tick may record the held swing's error between the two readings; stopping it
+    // keeps that write out of the comparison.
+    node.clear_schedule("game_melee_schedule");
     let entity_before = entity(node, &fixture.warrior);
     let actions_before = node.query_rows(&format!(
         "SELECT * FROM pkg_playerbots_action WHERE character_guid = {}",

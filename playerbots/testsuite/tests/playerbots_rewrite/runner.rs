@@ -1331,6 +1331,9 @@ fn playerbots_runner_retains_a_cast_across_real_pushback_and_resumes_home() {
     };
     let original_due = due(&runner(&node, bot));
     let objective_id = runner(&node, bot)["objective_sequence"].clone();
+    // A pushback never leaves more than the full cast time, so the first hit's whole 1000 ms
+    // needs a cast that has run at least that long.
+    std::thread::sleep(Duration::from_millis(1_200));
     node.assert_call("playerbots_fixture_runner_damage", &[bot, "0", "1"]);
     let delayed =
         node.query_rows("SELECT scheduled_id, scheduled_at FROM game_pending_cast")[0].clone();
@@ -1342,7 +1345,7 @@ fn playerbots_runner_retains_a_cast_across_real_pushback_and_resumes_home() {
         start["scheduled_id"]
     );
     assert_eq!(runner(&node, bot)["objective_sequence"], objective_id);
-    assert_eq!(due(&runner(&node, bot)), original_due + 500_000);
+    assert_eq!(due(&runner(&node, bot)), original_due + 1_000_000);
     assert_eq!(position(&node, bot), 1200.0);
     assert!(poll_until(POLL_TIMEOUT, || runner(&node, bot)
         ["cast_progress"]
