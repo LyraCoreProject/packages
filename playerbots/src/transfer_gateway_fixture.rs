@@ -273,28 +273,28 @@ pub fn playerbots_transfer_gateway_realm_stage(
         id: LEADER_MEMBER,
         group_id: GROUP,
         character_guid: leader_guid,
-        owner_identity: Identity::ZERO,
+        owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
         raid_slot: 0,
     });
     members.insert(crate::tables::GroupMember {
         id: PRIEST_MEMBER,
         group_id: GROUP,
         character_guid: priest_guid,
-        owner_identity: Identity::ZERO,
+        owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
         raid_slot: 0,
     });
     members.insert(crate::tables::GroupMember {
         id: MAGE_MEMBER,
         group_id: GROUP,
         character_guid: mage_guid,
-        owner_identity: Identity::ZERO,
+        owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
         raid_slot: 0,
     });
     members.insert(crate::tables::GroupMember {
         id: COMPANION_MEMBER,
         group_id: GROUP,
         character_guid: companion_guid,
-        owner_identity: Identity::ZERO,
+        owner_identity: crate::tables::RETIRED_OWNER_IDENTITY,
         raid_slot: 0,
     });
     ctx.db.game_group_member_partition().insert(partition(

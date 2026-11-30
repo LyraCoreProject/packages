@@ -110,7 +110,7 @@ pub fn playerbots_fixture_class_stage(
         super::class::MAGE => vec![133, 168],
         _ => return Err("unsupported fixture class".into()),
     } {
-        crate::package::fixture::learn_spell(ctx, guid, spacetimedb::Identity::ZERO, spell);
+        crate::package::fixture::learn_spell(ctx, guid, spell);
     }
     let leader = ctx
         .db
@@ -697,7 +697,7 @@ pub fn playerbots_fixture_prepare(ctx: &ReducerContext) -> Result<(), String> {
         ctx.db.game_spell_effect().insert(effect);
     }
     for guid in bot_guids {
-        crate::package::fixture::learn_spell(ctx, guid, spacetimedb::Identity::ZERO, HEAL);
+        crate::package::fixture::learn_spell(ctx, guid, HEAL);
     }
     Ok(())
 }
@@ -1436,7 +1436,7 @@ pub fn playerbots_fixture_roles_begin_control(
         .ok_or("control fixture spell missing")?;
     spell.cast_time_ms = 5_000;
     ctx.db.game_spell().spell_id().update(spell);
-    crate::package::fixture::learn_spell(ctx, caster_guid, spacetimedb::Identity::ZERO, spell_id);
+    crate::package::fixture::learn_spell(ctx, caster_guid, spell_id);
     crate::actor::request_cast(ctx, caster_guid, spell_id, target_guid)
         .map(|_| ())
         .map_err(|refusal| format!("control cast refused: {refusal:?}"))
@@ -1718,12 +1718,7 @@ pub fn playerbots_fixture_companion_mixed_heals(
         effect.id = (u64::from(CHANNEL_HEAL) << 2) | u64::from(effect.effect_index);
         effects.insert(effect);
     }
-    crate::package::fixture::learn_spell(
-        ctx,
-        character_guid,
-        spacetimedb::Identity::ZERO,
-        CHANNEL_HEAL,
-    );
+    crate::package::fixture::learn_spell(ctx, character_guid, CHANNEL_HEAL);
     let rotations = ctx.db.pkg_playerbots_rotation();
     let bot = ctx
         .db
@@ -2534,7 +2529,7 @@ pub fn playerbots_fixture_runner_cooldown_and_pass_once(
     if fortitude.cast_time_ms != 0 || fortitude.gcd_ms == 0 {
         return Err("source-derived spell 1243 is not an instant GCD spell".to_string());
     }
-    crate::package::fixture::learn_spell(ctx, guid, spacetimedb::Identity::ZERO, 1243);
+    crate::package::fixture::learn_spell(ctx, guid, 1243);
     if !matches!(
         crate::actor::request_cast(ctx, guid, 1243, guid),
         Ok(crate::actor::CastStart::Resolved)
@@ -3625,9 +3620,9 @@ pub fn playerbots_fixture_runner_wide_recovery(
         .ok_or("heal missing")?;
     crate::package::fixture::forget_spell(ctx, guid, heal.spell_id);
     for spell_id in 5_091_000..5_091_300 {
-        crate::package::fixture::learn_spell(ctx, guid, heal.owner_identity, spell_id);
+        crate::package::fixture::learn_spell(ctx, guid, spell_id);
     }
-    crate::package::fixture::learn_spell(ctx, guid, heal.owner_identity, heal.spell_id);
+    crate::package::fixture::learn_spell(ctx, guid, heal.spell_id);
     let rotations = ctx.db.pkg_playerbots_rotation();
     let bot = ctx
         .db
