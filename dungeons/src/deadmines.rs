@@ -149,16 +149,17 @@ fn eject_sneed(ctx: &ReducerContext, shredder_guid: u64, instance_id: u64) {
         spacetimedb::log::warn!("deadmines: shredder corpse {shredder_guid} missing — no Sneed");
         return;
     };
+    let at = crate::actor::position(ctx, &wreck);
     let spawned = encounter::spawn_wave(
         ctx,
         instance_id,
         ENCOUNTER_SNEED,
         MAP_ID,
         &[SNEED],
-        wreck.x,
-        wreck.y,
-        wreck.z,
-        wreck.orientation,
+        at.x,
+        at.y,
+        at.z,
+        at.orientation,
     );
     if spawned.is_empty() {
         spacetimedb::log::warn!("deadmines: Sneed did not spawn from the shredder wreck");

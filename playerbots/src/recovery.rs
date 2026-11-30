@@ -160,7 +160,7 @@ fn destination(
     let point = target
         .and_then(|guid| ctx.db.game_world_entity().guid().find(guid))
         .filter(|unit| (unit.map_id, unit.instance_id) == (me.map_id, me.instance_id))
-        .map(|unit| (unit.x, unit.y, unit.z))
+        .map(|unit| crate::actor::position(ctx, &unit).point())
         .or_else(|| {
             target
                 .and_then(|guid| ctx.db.game_gameobject().guid().find(guid))
@@ -211,6 +211,7 @@ fn movement_progress(
         return None;
     }
     let observation = actions::observation(ctx, me.guid, ActionKind::Move)?;
+    let at = crate::actor::position(ctx, me);
     if observation.observed_micros < foreground.started_micros {
         return None;
     }
@@ -245,11 +246,11 @@ fn movement_progress(
                 (previous_position.x, previous_position.y),
             )?;
             let current =
-                lyracore_shared::movement_path::progress_2d(start, &points, (me.x, me.y))?;
+                lyracore_shared::movement_path::progress_2d(start, &points, (at.x, at.y))?;
             Some(current > before + 0.05)
         });
     let advanced = path_advance.unwrap_or_else(|| {
-        actions::advanced_on_leg(&route, previous_position, (me.x, me.y).into())
+        actions::advanced_on_leg(&route, previous_position, (at.x, at.y).into())
     }) || movement.last_advance_micros.is_some_and(|advanced| {
         advanced > last_observed_micros && advanced >= foreground.started_micros
     });
@@ -257,7 +258,7 @@ fn movement_progress(
         route,
         ObservedMovement {
             started_micros: observation.observed_micros,
-            position: (me.x, me.y).into(),
+            position: (at.x, at.y).into(),
         },
         advanced,
     ))
@@ -631,6 +632,7 @@ impl Recovery {
         purpose: Candidate,
         now: i64,
     ) -> Candidate {
+        let me_at = crate::actor::position(ctx, me);
         let Some(work) = work(purpose) else {
             return candidate;
         };
@@ -686,8 +688,8 @@ impl Recovery {
             .as_ref()
             .is_none_or(|position| position.number != number)
         {
-            let dx = attempt.destination.x - me.x;
-            let dy = attempt.destination.y - me.y;
+            let dx = attempt.destination.x - me_at.x;
+            let dy = attempt.destination.y - me_at.y;
             let length = (dx * dx + dy * dy).sqrt();
             let (dx, dy) = if length > 0.05 {
                 (dx / length, dy / length)
@@ -705,9 +707,9 @@ impl Recovery {
                 destination: Destination {
                     map_id: me.map_id,
                     instance_id: me.instance_id,
-                    x: me.x - dy * 6.0 * side,
-                    y: me.y + dx * 6.0 * side,
-                    z: me.z,
+                    x: me_at.x - dy * 6.0 * side,
+                    y: me_at.y + dx * 6.0 * side,
+                    z: me_at.z,
                     geometry_revision: attempt.destination.geometry_revision,
                 },
             });
@@ -716,7 +718,8 @@ impl Recovery {
             .position
             .as_ref()
             .expect("the selected approach has a position");
-        if (me.x - position.destination.x).powi(2) + (me.y - position.destination.y).powi(2) <= 0.25
+        if (me_at.x - position.destination.x).powi(2) + (me_at.y - position.destination.y).powi(2)
+            <= 0.25
         {
             return candidate;
         }

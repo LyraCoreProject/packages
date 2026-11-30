@@ -33,6 +33,7 @@ pub(super) fn candidate(
     partition: crate::actor::PartyPartitionFacts,
     objective: u64,
 ) -> ActionNode {
+    let me_at = crate::actor::position(ctx, me);
     let route = SUPPORTED_AREA_TRIGGERS
         .into_iter()
         .filter_map(|trigger| {
@@ -40,8 +41,8 @@ pub(super) fn candidate(
         })
         .filter(|(_, route)| route.source_map == me.map_id && route.target_map == partition.map_id)
         .min_by(|left, right| {
-            distance_sq(me, &left.1)
-                .total_cmp(&distance_sq(me, &right.1))
+            distance_sq(me_at, &left.1)
+                .total_cmp(&distance_sq(me_at, &right.1))
                 .then(left.0.cmp(&right.0))
         });
     let Some((trigger, route)) = route else {
@@ -58,7 +59,7 @@ pub(super) fn candidate(
         TRANSFER_PRIORITY,
     );
     node.candidate.id.objective = objective;
-    if !route.contains(me.x, me.y, me.z) {
+    if !route.contains(me_at.x, me_at.y, me_at.z) {
         let mut position = ActionNode::ready(
             Action::Move(MoveTarget::AreaTrigger(trigger)),
             Reason::TransferPosition,
@@ -70,7 +71,7 @@ pub(super) fn candidate(
     node
 }
 
-fn distance_sq(me: &crate::tables::WorldEntity, route: &crate::actor::AreaTriggerRoute) -> f32 {
+fn distance_sq(me: crate::actor::Position, route: &crate::actor::AreaTriggerRoute) -> f32 {
     (me.x - route.source_x).powi(2)
         + (me.y - route.source_y).powi(2)
         + (me.z - route.source_z).powi(2)
@@ -277,6 +278,7 @@ pub(super) fn recovery_root(
 /// A Follow recovery is complete only when its exact member is visibly within the normal stop
 /// distance. Missing bodies, hidden roots and exhausted decision budgets remain pending.
 pub(super) fn companion_recovery_complete(
+    ctx: &ReducerContext,
     checkpoint: TransferCheckpoint,
     objective: Option<&super::runner::Objective>,
     party: Option<&super::companion::Party>,
@@ -305,8 +307,13 @@ pub(super) fn companion_recovery_complete(
             !member.dead
                 && member.health > 0
                 && (member.map_id, member.instance_id) == (me.map_id, me.instance_id)
-                && (member.x - me.x).powi(2) + (member.y - me.y).powi(2) + (member.z - me.z).powi(2)
-                    <= 3.05 * 3.05
+                && {
+                    let at = crate::actor::position(ctx, me);
+                    (member.x - at.x).powi(2)
+                        + (member.y - at.y).powi(2)
+                        + (member.z - at.z).powi(2)
+                        <= 3.05 * 3.05
+                }
         })
 }
 

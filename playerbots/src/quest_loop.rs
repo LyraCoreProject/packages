@@ -111,8 +111,35 @@ enum GameObjectSearch {
     Respawn,
 }
 
-fn distance_sq(me: &crate::tables::WorldEntity, x: f32, y: f32, z: f32) -> f32 {
+fn distance_sq(me: crate::actor::Position, x: f32, y: f32, z: f32) -> f32 {
     (me.x - x).powi(2) + (me.y - y).powi(2) + (me.z - z).powi(2)
+}
+
+/// How far `unit` is from `me`, where the unit is.
+fn unit_distance_sq(
+    ctx: &ReducerContext,
+    me: crate::actor::Position,
+    unit: &crate::tables::WorldEntity,
+) -> f32 {
+    crate::actor::position(ctx, unit).dist_sq(&me)
+}
+
+/// `units` nearest first, ties by guid.
+fn nearest_first(
+    ctx: &ReducerContext,
+    me: crate::actor::Position,
+    units: Vec<crate::tables::WorldEntity>,
+) -> Vec<crate::tables::WorldEntity> {
+    let mut keyed: Vec<_> = units
+        .into_iter()
+        .map(|unit| (unit_distance_sq(ctx, me, &unit), unit))
+        .collect();
+    keyed.sort_by(|(left_distance, left), (right_distance, right)| {
+        left_distance
+            .total_cmp(right_distance)
+            .then_with(|| left.guid.cmp(&right.guid))
+    });
+    keyed.into_iter().map(|(_, unit)| unit).collect()
 }
 
 fn live_giver(
@@ -149,8 +176,9 @@ fn search_entities(
     dead: bool,
     mut wanted: impl FnMut(&crate::tables::WorldEntity) -> bool,
 ) -> EntitySearch {
+    let me_at = crate::actor::position(ctx, me);
     let (gx0, gx1, gy0, gy1) =
-        lyracore_shared::spatial::covering_cell_box(me.x, me.y, SEARCH_RADIUS_YD);
+        lyracore_shared::spatial::covering_cell_box(me_at.x, me_at.y, SEARCH_RADIUS_YD);
     let entities = ctx.db.game_world_entity();
     let mut scanned = 0usize;
     let mut found = Vec::new();
@@ -170,8 +198,7 @@ fn search_entities(
                 scanned += 1;
                 if entity.dead == dead
                     && wanted(&entity)
-                    && distance_sq(me, entity.x, entity.y, entity.z)
-                        <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
+                    && unit_distance_sq(ctx, me_at, &entity) <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
                 {
                     found.push(entity);
                 }
@@ -215,7 +242,8 @@ fn preferred_creature(
     .filter(|target| {
         target.entry == source.entry
             && (target.map_id, target.instance_id) == (me.map_id, me.instance_id)
-            && distance_sq(me, target.x, target.y, target.z) <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
+            && unit_distance_sq(ctx, crate::actor::position(ctx, me), target)
+                <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
     })
 }
 
@@ -231,7 +259,8 @@ pub(super) fn grind_target(
     }
     let leash_sq = super::goals::QUEST_LEASH_YD * super::goals::QUEST_LEASH_YD;
     let search = search_entities(ctx, me, false, |target| {
-        (target.x - bot.home_x).powi(2) + (target.y - bot.home_y).powi(2) <= leash_sq
+        let at = crate::actor::position(ctx, target);
+        (at.x - bot.home_x).powi(2) + (at.y - bot.home_y).powi(2) <= leash_sq
             && super::goals::grind_target_is_worthwhile(ctx, me, target)
     });
     select_live_target(
@@ -284,11 +313,7 @@ fn select_live_target(
             eligible
         })
         .collect();
-    eligible.sort_by(|left, right| {
-        distance_sq(me, left.x, left.y, left.z)
-            .total_cmp(&distance_sq(me, right.x, right.y, right.z))
-            .then_with(|| left.guid.cmp(&right.guid))
-    });
+    let eligible = nearest_first(ctx, crate::actor::position(ctx, me), eligible);
     let mut controlled = false;
     let mut found = Vec::new();
     for (index, target) in eligible.into_iter().enumerate() {
@@ -354,15 +379,10 @@ fn entitled_corpse(
     item_entry: u32,
 ) -> Search<(u64, u8)> {
     let search = search_entities(ctx, me, true, |target| target.entry == source_entry);
-    let mut corpses = search.rows;
-    if corpses.is_empty() && !search.exhausted {
+    if search.rows.is_empty() && !search.exhausted {
         return Search::Missing;
     }
-    corpses.sort_by(|left, right| {
-        distance_sq(me, left.x, left.y, left.z)
-            .total_cmp(&distance_sq(me, right.x, right.y, right.z))
-            .then_with(|| left.guid.cmp(&right.guid))
-    });
+    let corpses = nearest_first(ctx, crate::actor::position(ctx, me), search.rows);
     let inconclusive = search.exhausted || corpses.len() > CORPSE_LIMIT;
     for corpse in corpses.into_iter().take(CORPSE_LIMIT) {
         if crate::actor::corpse_access(ctx, me.guid, corpse.guid).is_err() {
@@ -457,8 +477,9 @@ fn gameobject_work(
     entry: u32,
     wanted_item: Option<u32>,
 ) -> GameObjectSearch {
+    let me_at = crate::actor::position(ctx, me);
     let (gx0, gx1, gy0, gy1) =
-        lyracore_shared::spatial::covering_cell_box(me.x, me.y, SEARCH_RADIUS_YD);
+        lyracore_shared::spatial::covering_cell_box(me_at.x, me_at.y, SEARCH_RADIUS_YD);
     let rows = ctx.db.game_gameobject();
     let mut scanned = 0usize;
     let mut matching = Vec::new();
@@ -473,7 +494,7 @@ fn gameobject_work(
                 }
                 scanned += 1;
                 if row.template_entry != entry
-                    || distance_sq(me, row.x, row.y, row.z) > SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
+                    || distance_sq(me_at, row.x, row.y, row.z) > SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
                 {
                     continue;
                 }
@@ -482,8 +503,8 @@ fn gameobject_work(
         }
     }
     matching.sort_by(|left, right| {
-        distance_sq(me, left.x, left.y, left.z)
-            .total_cmp(&distance_sq(me, right.x, right.y, right.z))
+        distance_sq(me_at, left.x, left.y, left.z)
+            .total_cmp(&distance_sq(me_at, right.x, right.y, right.z))
             .then_with(|| left.guid.cmp(&right.guid))
     });
     let mut loot_inconclusive = false;
@@ -734,14 +755,14 @@ pub(super) fn strategy(
         }
         QuestPlan::Wait(_) => node(Action::Hold, objective),
     };
+    let me_at = crate::actor::position(ctx, me);
     let in_interaction_range = match plan {
         QuestPlan::Attack { .. } | QuestPlan::Wait(_) => true,
         QuestPlan::Accept { giver, .. } | QuestPlan::TurnIn { giver, .. } => {
             if let Some(target) = ctx.db.game_world_entity().guid().find(giver) {
-                distance_sq(me, target.x, target.y, target.z)
-                    <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
+                unit_distance_sq(ctx, me_at, &target) <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
             } else if let Some(target) = ctx.db.game_gameobject().guid().find(giver) {
-                distance_sq(me, target.x, target.y, target.z)
+                distance_sq(me_at, target.x, target.y, target.z)
                     <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
             } else {
                 false
@@ -753,8 +774,7 @@ pub(super) fn strategy(
             .guid()
             .find(corpse)
             .is_some_and(|target| {
-                distance_sq(me, target.x, target.y, target.z)
-                    <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
+                unit_distance_sq(ctx, me_at, &target) <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
             }),
         QuestPlan::UseGameObject { gameobject, .. }
         | QuestPlan::LootGameObject { gameobject, .. } => ctx
@@ -763,7 +783,7 @@ pub(super) fn strategy(
             .guid()
             .find(gameobject)
             .is_some_and(|target| {
-                distance_sq(me, target.x, target.y, target.z)
+                distance_sq(me_at, target.x, target.y, target.z)
                     <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
             }),
     };
@@ -846,22 +866,23 @@ pub(super) fn observe_safe_position(
     {
         return None;
     }
-    let distance = distance_sq(me, source.x, source.y, source.z).sqrt();
+    let me_at = crate::actor::position(ctx, me);
+    let distance = distance_sq(me_at, source.x, source.y, source.z).sqrt();
     let margin = SAFE_APPROACH_MAX_YD;
     if !(SAFE_APPROACH_MIN_YD..=SAFE_APPROACH_MAX_YD).contains(&distance)
-        || me.x < area.min_x - margin
-        || me.x > area.max_x + margin
-        || me.y < area.min_y - margin
-        || me.y > area.max_y + margin
+        || me_at.x < area.min_x - margin
+        || me_at.x > area.max_x + margin
+        || me_at.y < area.min_y - margin
+        || me_at.y > area.max_y + margin
     {
         return None;
     }
     let safe = RetainedPosition {
         map_id: me.map_id,
         instance_id: me.instance_id,
-        x: me.x,
-        y: me.y,
-        z: me.z,
+        x: me_at.x,
+        y: me_at.y,
+        z: me_at.z,
     };
     let rows = ctx.db.pkg_playerbots_quest_objective();
     let mut current = rows.character_guid().find(me.guid)?;

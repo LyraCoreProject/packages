@@ -100,7 +100,7 @@ fn cast_preparation(
         return CastPreparation::Ready;
     }
     let distance_sq =
-        (me.x - target.x).powi(2) + (me.y - target.y).powi(2) + (me.z - target.z).powi(2);
+        crate::actor::position(ctx, me).dist_sq(&crate::actor::position(ctx, &target));
     if distance_sq > (spell.range_yd as f32).powi(2) {
         CastPreparation::MoveForRange
     } else {
@@ -470,7 +470,7 @@ pub(super) fn combat(
             .guid()
             .find(fight.target)
             .is_some_and(|target| {
-                (me.x - target.x).powi(2) + (me.y - target.y).powi(2) + (me.z - target.z).powi(2)
+                crate::actor::position(ctx, me).dist_sq(&crate::actor::position(ctx, &target))
                     > MELEE_RANGE_YD * MELEE_RANGE_YD
             })
     {

@@ -33,15 +33,17 @@ fn begin(
 ) -> u32 {
     #[cfg(feature = "debug_reducers")]
     let _route_time = super::super::profiling::movement(ctx, me.guid);
+    // The path starts where the bot is, as `emit_creature_path` starts it.
+    let from = crate::actor::position(ctx, me);
     // The planner's radius is horizontal; arrival includes the height difference.
-    let horizontal_stop = (stand_off.powi(2) - (me.z - destination.z).powi(2))
+    let horizontal_stop = (stand_off.powi(2) - (from.z - destination.z).powi(2))
         .max(0.0)
         .sqrt();
     let route = crate::actor::movement::route_path(
         ctx,
         me.map_id,
         me.instance_id,
-        (me.x, me.y, me.z),
+        from.point(),
         (destination.x, destination.y, destination.z),
         horizontal_stop,
     );
@@ -55,7 +57,7 @@ fn begin(
         me.map_id,
         me.instance_id,
         (destination.x, destination.y).into(),
-        distance(me, destination) <= stand_off + 0.05,
+        distance(ctx, me, destination) <= stand_off + 0.05,
         route.step,
     );
     if let Ok(mover) = crate::actor::live_entity(ctx, me.guid) {
@@ -323,6 +325,7 @@ fn advance(
     }
     let observation =
         observation.filter(|observation| observation.observed_micros >= foreground.started_micros);
+    let at = crate::actor::position(ctx, &me);
     if let Some(observation) = &observation {
         let actions::ActionOutcome::Movement(previous) = &observation.outcome else {
             return true;
@@ -354,7 +357,7 @@ fn advance(
                 state.movement_due_micros = now.saturating_add(INTERVAL);
                 return false;
             }
-        } else if (me.x - previous.route.endpoint.x).hypot(me.y - previous.route.endpoint.y) > 0.25
+        } else if (at.x - previous.route.endpoint.x).hypot(at.y - previous.route.endpoint.y) > 0.25
         {
             state.foreground = None;
             state.last_outcome = RunnerOutcome::Cancelled;
@@ -377,7 +380,7 @@ fn advance(
         }
     }
     let stand_off = stand_off(foreground.candidate);
-    if distance(&me, &destination) <= stand_off + 0.05 {
+    if distance(ctx, &me, &destination) <= stand_off + 0.05 {
         // The next decision observes arrival and advances the objective's own progress clock.
         return true;
     }
@@ -438,7 +441,8 @@ fn destination(
             {
                 return None;
             }
-            destination = companion_destination(me, &party, order)?;
+            destination =
+                companion_destination(me, crate::actor::position(ctx, me), &party, order)?;
         }
         Action::Move(MoveTarget::Entity(guid) | MoveTarget::CastingPosition(guid)) => {
             let target = ctx.db.game_world_entity().guid().find(guid)?;
@@ -468,11 +472,12 @@ fn destination(
             {
                 return None;
             }
+            let at = crate::actor::position(ctx, &target);
             destination.map_id = target.map_id;
             destination.instance_id = target.instance_id;
-            destination.x = target.x;
-            destination.y = target.y;
-            destination.z = target.z;
+            destination.x = at.x;
+            destination.y = at.y;
+            destination.z = at.z;
         }
         Action::Move(MoveTarget::GameObject(guid)) => {
             let target = ctx.db.game_gameobject().guid().find(guid)?;
