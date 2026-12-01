@@ -1837,6 +1837,7 @@ fn playerbots_recovery_upgrades_a_retained_quest_and_owned_cast_without_resettin
         .as_str()
         .unwrap()
         .contains("spell = 5090100"));
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     record_inputs(&node);
     let after = capture(&node, &guid);

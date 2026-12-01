@@ -3077,6 +3077,7 @@ fn playerbots_populated_pb004_quest_objective_and_runner_upgrade_in_place() {
     assert_eq!(first_quest_count(&quest(&node, &guid, 7).unwrap()), 0);
     assert!(!rewarded(&node, &guid, 7));
 
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let upgraded_runner = query_one(
         &node,

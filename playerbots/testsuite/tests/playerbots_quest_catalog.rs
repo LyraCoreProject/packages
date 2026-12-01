@@ -1610,6 +1610,7 @@ fn playerbots_quest_catalog_upgrades_populated_pb002_runner_state() {
         .map(support::upgraded_pending_cast)
         .collect();
     assert_eq!(preceding_cast.len(), 1);
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let upgraded = node.query_rows(&format!(
         "SELECT * FROM pkg_playerbots_runner WHERE character_guid = {bot}"

@@ -534,6 +534,7 @@ fn playerbots_capacity_upgrade_preserves_pending_movement() {
     assert_eq!(before.len(), 1);
     assert!(!before[0].contains_key("path_pending"));
     let characters = node.query_rows("SELECT guid, name FROM game_character");
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     let after = node.query_rows(&query);
     assert_eq!(after.len(), 1);

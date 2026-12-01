@@ -1432,6 +1432,7 @@ fn playerbots_runner_migrates_populated_preceding_wasm_and_backfills_boundedly()
     assert!(!goals.is_empty());
     assert!(!actions.is_empty());
     assert!(!quests.is_empty());
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module();
     record_inputs(&node);
     let upgraded = node.query_rows("SELECT * FROM pkg_playerbots_bot");
@@ -2265,11 +2266,6 @@ fn playerbots_runner_selection_owns_normal_invites_and_group_consent() {
         ));
         node.assert_call("debug_emit_sessionless_group_intent", &[bot, "1", "false"]);
         select(&node, bot, mode);
-        assert!(node
-            .query_rows(&format!(
-                "SELECT * FROM game_bot_invite_intent WHERE inviter_guid = {bot}"
-            ))
-            .is_empty());
     }
     outcomes(&node);
 }

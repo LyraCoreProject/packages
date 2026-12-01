@@ -346,6 +346,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
             "predecessor must drain {field}"
         );
     }
+    crate::support::empty_core_dropped_tables(&node);
     node.publish_module_bytes(current);
     let after = state(&node, &guid, &companion);
     let core = support::core_root();
