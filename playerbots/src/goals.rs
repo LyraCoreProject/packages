@@ -2267,11 +2267,8 @@ pub(crate) fn wander_offset(character_guid: u64, window: i64) -> (f32, f32) {
 
 /// One movement leg toward `dest`, stopping `stand_off` yards short of it, capped at what the bot
 /// can cover before it next thinks. Writes the same `game_creature_spline` row every creature leg
-/// writes, so the Gateway relays it through the one movement path it already has.
-#[expect(
-    clippy::disallowed_fields,
-    reason = "a leg starts where its mover is stored, as `emit_creature_leg` starts it"
-)]
+/// writes, so the Gateway relays it through the one movement path it already has. The leg starts
+/// where the client draws the bot, so the route and its timing start there too.
 pub(super) fn walk_toward(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
@@ -2284,17 +2281,18 @@ pub(super) fn walk_toward(
     } else {
         lyracore_shared::constants::speeds::WALK
     };
-    let full = distance_2d(me.x, me.y, dest.0, dest.1);
+    let (x, y, z) = crate::actor::position(ctx, me).point();
+    let full = distance_2d(x, y, dest.0, dest.1);
     let step = step_length(full, stand_off, speed, THINK_INTERVAL_MICROS);
     let route = crate::actor::movement::route_step(
         ctx,
         me.map_id,
         me.instance_id,
-        (me.x, me.y),
+        (x, y),
         (dest.0, dest.1),
         step,
         stand_off,
-        me.z,
+        z,
     );
     let (lx, ly) = (route.endpoint.x, route.endpoint.y);
     super::actions::movement(
@@ -2306,22 +2304,21 @@ pub(super) fn walk_toward(
         full <= stand_off + 0.05,
         route,
     );
-    let travelled = distance_2d(me.x, me.y, lx, ly);
+    let travelled = distance_2d(x, y, lx, ly);
     if travelled <= 0.0 {
         return;
     }
-    // The creature leg, verbatim: the core snaps the landing to the ground, relays the spline, and
-    // its advance pass glides the row along it tick by tick. The bot does not jump to the leg end.
-    let Ok(mut mover) = crate::actor::live_entity(ctx, me.guid) else {
+    // The creature leg, verbatim: the core snaps the landing to the ground and relays the spline,
+    // and the bot is where the leg draws it until the leg lands. It does not jump to the leg end.
+    let Ok(mover) = crate::actor::live_entity(ctx, me.guid) else {
         return;
     };
-    mover.orientation = (ly - me.y).atan2(lx - me.x);
     let now_ms = (ctx.timestamp.to_micros_since_unix_epoch() / 1000) as u32;
     crate::actor::movement::emit_creature_leg(
         ctx,
         mover,
         (lx, ly),
-        me.z + (dest.2 - me.z) * (travelled / full),
+        z + (dest.2 - z) * (travelled / full),
         ((travelled / speed) * 1000.0) as u32,
         run,
         now_ms,
