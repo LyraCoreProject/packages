@@ -394,6 +394,17 @@ fn install_instance(ctx: &ReducerContext, map_id: u32, instance_id: u64) -> Resu
     }
 }
 
+/// The creature the fixtures copy: the lowest guid among the creatures of map 0, Instance 0.
+fn seeded_creature(ctx: &ReducerContext) -> Result<crate::tables::WorldEntity, String> {
+    ctx.db
+        .game_world_entity()
+        .by_cell()
+        .filter((0u32, 0u64))
+        .filter(|entity| !entity.is_player())
+        .min_by_key(|entity| entity.guid)
+        .ok_or_else(|| "fixture needs one seeded creature".to_string())
+}
+
 fn spawn_source(
     ctx: &ReducerContext,
     entry: u32,
@@ -405,12 +416,7 @@ fn spawn_source(
     if instance_id != 0 {
         install_instance(ctx, map_id, instance_id)?;
     }
-    let entities = ctx.db.game_world_entity();
-    let mut source = entities
-        .by_cell()
-        .filter(0u32)
-        .find(|entity| !entity.is_player())
-        .ok_or_else(|| "fixture needs one seeded creature".to_string())?;
+    let mut source = seeded_creature(ctx)?;
     let guid = fixture_guid(entry, sequence);
     crate::tables::WorldEntity::delete(ctx, guid);
     source.guid = guid;
@@ -430,12 +436,7 @@ fn spawn_fixture_player(
     sequence: u64,
 ) -> Result<u64, String> {
     install_instance(ctx, map_id, instance_id)?;
-    let entities = ctx.db.game_world_entity();
-    let mut player = entities
-        .by_cell()
-        .filter(0u32)
-        .find(|entity| !entity.is_player())
-        .ok_or_else(|| "fixture needs one seeded creature".to_string())?;
+    let mut player = seeded_creature(ctx)?;
     let guid = fixture_guid(0, sequence);
     crate::tables::WorldEntity::delete(ctx, guid);
     player.guid = guid;
