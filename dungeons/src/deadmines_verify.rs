@@ -283,9 +283,9 @@ fn kill_fixture_boss(ctx: &ReducerContext, entry: u32) -> Result<(), String> {
 fn live_boss(ctx: &ReducerContext, entry: u32) -> Option<crate::tables::WorldEntity> {
     ctx.db
         .game_world_entity()
-        .by_map()
-        .filter(&MAP_ID)
-        .find(|e| e.instance_id == DEADMINES_INSTANCE && e.entry == entry && !e.dead)
+        .by_cell()
+        .filter((MAP_ID, DEADMINES_INSTANCE))
+        .find(|e| e.entry == entry && !e.dead)
 }
 
 fn damage_smite_to_pct(ctx: &ReducerContext, target_pct: u32) -> Result<(), String> {
@@ -407,8 +407,8 @@ fn spawn_source(
     }
     let entities = ctx.db.game_world_entity();
     let mut source = entities
-        .by_map()
-        .filter(&0u32)
+        .by_cell()
+        .filter(0u32)
         .find(|entity| !entity.is_player())
         .ok_or_else(|| "fixture needs one seeded creature".to_string())?;
     let guid = fixture_guid(entry, sequence);
@@ -432,8 +432,8 @@ fn spawn_fixture_player(
     install_instance(ctx, map_id, instance_id)?;
     let entities = ctx.db.game_world_entity();
     let mut player = entities
-        .by_map()
-        .filter(&0u32)
+        .by_cell()
+        .filter(0u32)
         .find(|entity| !entity.is_player())
         .ok_or_else(|| "fixture needs one seeded creature".to_string())?;
     let guid = fixture_guid(0, sequence);
