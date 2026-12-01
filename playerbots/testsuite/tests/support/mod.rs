@@ -10,6 +10,39 @@ pub use events::{LiveEvents, SpellDamage};
 
 pub use lyracore_test_support::*;
 
+/// One terrain cell as `debug_put_terrain_cells` takes it: 145 heights, no liquid.
+#[allow(dead_code)]
+pub fn terrain_cell(
+    cell_x: u16,
+    cell_y: u16,
+    heights: Vec<f32>,
+    area_id: u32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "cell_x": cell_x,
+        "cell_y": cell_y,
+        "heights": heights,
+        "liquid_level": 0.0,
+        "has_liquid": false,
+        "area_id": area_id,
+        "deep_water_tiles": 0,
+    })
+}
+
+/// Writes `cells` into the fixture terrain of `map_id`, 64 at a time.
+#[allow(dead_code)]
+pub fn put_terrain_cells(node: &Standalone, map_id: u32, cells: &[serde_json::Value]) {
+    for batch in cells.chunks(64) {
+        node.assert_call(
+            "debug_put_terrain_cells",
+            &[
+                &map_id.to_string(),
+                &serde_json::Value::from(batch.to_vec()).to_string(),
+            ],
+        );
+    }
+}
+
 /// Give a pinned predecessor's `game_pending_cast` row the columns Core added since, at their
 /// migration defaults.
 #[allow(dead_code)]
