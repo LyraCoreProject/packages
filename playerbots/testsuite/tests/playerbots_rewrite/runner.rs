@@ -675,15 +675,10 @@ fn playerbots_movement_samples_terrain_between_straight_path_endpoints() {
                     "fixture hill has the wrong orientation"
                 );
             }
-            let heights = heights
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(":");
-            chunks.push(format!("0,{cx},{cy},0,0,0,0,{heights}"));
+            chunks.push(support::terrain_cell(cx, cy, heights, 0));
         }
     }
-    node.assert_call("import_terrain_chunks", &[&chunks.join(";")]);
+    support::put_terrain_cells(&node, 0, &chunks);
     park_movement(&node, bot);
     let mut observed = Vec::new();
     assert!(poll_until(Duration::from_secs(6), || {
@@ -756,14 +751,13 @@ fn model_geometry_movement(
     let (node, bots) = fixture(name, "1");
     let bot = bots[0].clone();
     select(&node, &bot, "frozen");
-    let heights = std::iter::repeat_n("49", 145).collect::<Vec<_>>().join(":");
     let mut terrain = Vec::new();
     for x in cell_index(1250.0).unwrap()..=cell_index(1190.0).unwrap() {
         for y in cell_index(1210.0).unwrap()..=cell_index(1190.0).unwrap() {
-            terrain.push(format!("0,{x},{y},0,0,0,0,{heights}"));
+            terrain.push(support::terrain_cell(x, y, vec![49.0; 145], 0));
         }
     }
-    node.assert_call("import_terrain_chunks", &[&terrain.join(";")]);
+    support::put_terrain_cells(&node, 0, &terrain);
 
     let blob = encode(triangles);
     let mut manifest = blake3::Hasher::new();
@@ -878,7 +872,7 @@ fn playerbots_movement_reaches_home_with_a_floor_height_offset() {
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_movement_keeps_the_walked_floor_on_a_model() {
     let (node, bot) = model_floor_movement("playerbots-walk-on-model", [51.5, 51.5]);
-    node.assert_sql("DELETE FROM game_terrain_chunk");
+    node.assert_sql("DELETE FROM game_terrain_cell");
     node.assert_call("debug_teleport", &[&bot, "0", "1210", "1200", "51.5", "0"]);
     park_movement(&node, &bot);
     let mut positions = Vec::new();

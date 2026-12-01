@@ -67,16 +67,9 @@ fn install_generation(node: &Standalone) {
 }
 
 fn install_floor_and_navigation(node: &Standalone, fixture: NavigationFixture) {
-    let heights = std::iter::repeat_n("83.5312", 145)
-        .collect::<Vec<_>>()
-        .join(":");
-    let terrain = [515, 516]
-        .map(|cell_y| format!("0,780,{cell_y},0,false,0,12,{heights}"))
-        .join(";");
-    node.assert_call(
-        "import_terrain_chunks",
-        &[&serde_json::to_string(&terrain).unwrap()],
-    );
+    let terrain =
+        [515, 516].map(|cell_y| support::terrain_cell(780, cell_y, vec![83.5312; 145], 12));
+    support::put_terrain_cells(node, 0, &terrain);
 
     let initial = match fixture {
         NavigationFixture::Candidate19Blocked => 0xff,

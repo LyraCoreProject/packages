@@ -4,8 +4,8 @@
     reason = "debug fixtures stage and assert stored rows"
 )]
 
+use crate::package::fixture::TerrainFixtureCell;
 use crate::tables::game_nav_chunk;
-use crate::tables::game_terrain_chunk;
 use spacetimedb::{reducer, table, ReducerContext, SpacetimeType, Table};
 
 use super::{pkg_playerbots_bot, pkg_playerbots_runner, Controller};
@@ -54,27 +54,28 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
     let y1 = cell_index(ORIGIN.1 + 40.0).ok_or("load end is off grid")?;
     let mut keys = Vec::new();
     let mut blocked = Vec::new();
+    let mut terrain = Vec::new();
     for x in x0.min(x1)..=x0.max(x1) {
         for y in y0.min(y1)..=y0.max(y1) {
             let key = cell_key(0, x, y);
-            if ctx.db.game_terrain_chunk().key().find(key).is_some()
+            let center = (
+                sub_center(x, WALK_DIM / 2, WALK_DIM),
+                sub_center(y, WALK_DIM / 2, WALK_DIM),
+            );
+            if crate::actor::movement::ground_z(ctx, 0, center.0, center.1).is_some()
                 || ctx.db.game_nav_chunk().key().find(key).is_some()
             {
                 return Err("load geometry must not replace existing input".to_string());
             }
-            ctx.db
-                .game_terrain_chunk()
-                .insert(crate::tables::TerrainChunk {
-                    key,
-                    map_id: 0,
-                    cell_x: x,
-                    cell_y: y,
-                    heights: vec![ORIGIN.2; 145],
-                    liquid_level: 0.0,
-                    has_liquid: false,
-                    holes: 0,
-                    area_id: 0,
-                });
+            terrain.push(TerrainFixtureCell {
+                cell_x: x,
+                cell_y: y,
+                heights: vec![ORIGIN.2; 145],
+                liquid_level: 0.0,
+                has_liquid: false,
+                area_id: 0,
+                deep_water_tiles: 0,
+            });
             let mut walk = vec![255; lyracore_shared::nav::WALK_BYTES];
             if let Some(nx) = sub_index(WALL_X, x, WALK_DIM) {
                 for ny in 0..WALK_DIM {
@@ -103,6 +104,7 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
     if blocked.is_empty() {
         return Err("load route has no blocked navigation cells".to_string());
     }
+    crate::package::fixture::put_terrain_cells(ctx, 0, terrain)?;
     crate::package::fixture::record_navigation_change(ctx)?;
     Ok((keys, blocked))
 }

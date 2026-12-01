@@ -18,25 +18,20 @@ fn starting_area(name: &str, start_z: f32, surfaces: &[[[f32; 3]; 4]]) -> Standa
         node.assert_sql(&format!("INSERT INTO game_start_position (race_class,race,class,map_id,zone_id,x,y,z,orientation,display_id) VALUES ({key},1,{class},0,12,1200,1200,{start_z},0,49)"));
     }
     let center = terrain::cell_index(1200.0).unwrap();
-    let heights = vec!["50"; 145].join(":");
     let mut ground = Vec::new();
     let mut navigation = Vec::new();
     for x in center - 8..=center + 8 {
         for y in center - 8..=center + 8 {
-            ground.push(format!("0,{x},{y},0,0,0,12,{heights}"));
+            ground.push(super::support::terrain_cell(x, y, vec![50.0; 145], 12));
             navigation.push(format!("0,{x},{y},50,,"));
         }
     }
-    for (reducer, rows) in [
-        ("import_terrain_chunks_append", ground),
-        ("import_nav_chunks_append", navigation),
-    ] {
-        for batch in rows.chunks(64) {
-            node.assert_call(
-                reducer,
-                &[&serde_json::to_string(&batch.join(";")).unwrap()],
-            );
-        }
+    super::support::put_terrain_cells(&node, 0, &ground);
+    for batch in navigation.chunks(64) {
+        node.assert_call(
+            "import_nav_chunks_append",
+            &[&serde_json::to_string(&batch.join(";")).unwrap()],
+        );
     }
     let mut cells = BTreeMap::<(u16, u16), Vec<vmap::VmapTri>>::new();
     for surface in surfaces {
