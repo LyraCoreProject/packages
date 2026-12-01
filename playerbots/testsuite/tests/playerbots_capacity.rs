@@ -74,7 +74,6 @@ fn playerbots_capacity_starting_areas_use_imported_starts_and_refuse_partial_bat
             ));
             node.assert_sql(&format!("INSERT INTO game_start_position (race_class,race,class,map_id,zone_id,x,y,z,orientation,display_id) VALUES ({key},{race},{class},{map},{zone},{x},{y},50,0,49)"));
         }
-        let heights = vec!["50"; 145].join(":");
         let mut terrain = Vec::new();
         let mut navigation = Vec::new();
         for &(x, y) in starts.values() {
@@ -82,21 +81,17 @@ fn playerbots_capacity_starting_areas_use_imported_starts_and_refuse_partial_bat
             let cy = lyracore_shared::terrain::cell_index(y).unwrap();
             for gx in cx - 8..=cx + 8 {
                 for gy in cy - 8..=cy + 8 {
-                    terrain.push(format!("{map},{gx},{gy},0,0,0,{zone},{heights}"));
+                    terrain.push(support::terrain_cell(gx, gy, vec![50.0; 145], zone));
                     navigation.push(format!("{map},{gx},{gy},50,,"));
                 }
             }
         }
-        for (reducer, rows) in [
-            ("import_terrain_chunks_append", terrain),
-            ("import_nav_chunks_append", navigation),
-        ] {
-            for batch in rows.chunks(64) {
-                node.assert_call(
-                    reducer,
-                    &[&serde_json::to_string(&batch.join(";")).unwrap()],
-                );
-            }
+        support::put_terrain_cells(&node, map, &terrain);
+        for batch in navigation.chunks(64) {
+            node.assert_call(
+                "import_nav_chunks_append",
+                &[&serde_json::to_string(&batch.join(";")).unwrap()],
+            );
         }
         if area_index == 0 {
             let population_before = population();
