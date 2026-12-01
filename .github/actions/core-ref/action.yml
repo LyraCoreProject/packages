@@ -3,7 +3,7 @@ description: Keep the required Core revision for main; pair other branches with 
 inputs:
   fallback:
     description: Core revision required by this collection.
-    default: e87603ddb8f1a3209d68a33d851745be3d5bd467
+    default: 95fb67c064960e1aa06014ba044fd41c413f866f
 outputs:
   ref:
     description: Exact paired commit or required Core revision.

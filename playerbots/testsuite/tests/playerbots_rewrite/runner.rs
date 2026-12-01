@@ -26,6 +26,12 @@ fn position(node: &Standalone, bot: &str) -> f32 {
         .unwrap()
 }
 
+/// Whether the bot's stored row reaches `x`. The runner completes on where the client draws the
+/// bot; the advance firing after the landing writes the stored row.
+fn stored_lands_at(node: &Standalone, bot: &str, x: f32) -> bool {
+    poll_until(POLL_TIMEOUT, || (position(node, bot) - x).abs() < 0.1)
+}
+
 fn outcomes(node: &Standalone) {
     record_observations(node);
     let path = support::log_dir().join(format!("{}-runner.json", node.shard_name()));
@@ -227,7 +233,7 @@ fn playerbots_runner_returns_home_with_observed_arrival_and_one_objective() {
         completed["objective_sequence"],
         beginning["objective_sequence"]
     );
-    assert!((position(&node, bot) - 1238.0).abs() < 0.1);
+    assert!(stored_lands_at(&node, bot, 1238.0));
     assert!(completed["movement_progress"].contains("true"));
     assert!(!completed["progress_age_micros"].contains("none"));
     assert_eq!(completed["retry_count"], "0");
@@ -2501,7 +2507,7 @@ fn playerbots_runner_replaces_a_changed_destination_with_a_new_candidate_identit
     assert!(replaced["history"].contains("cancelled"));
     assert!(poll_until(POLL_TIMEOUT, || runner(&node, bot)["objective"]
         .contains("completed")));
-    assert!((position(&node, bot) - 1258.0).abs() < 0.1);
+    assert!(stored_lands_at(&node, bot, 1258.0));
     outcomes(&node);
 }
 
@@ -2560,7 +2566,7 @@ fn playerbots_runner_relinquishes_current_account_ownership_without_cancelling_h
     select(&node, bot, "cohort");
     assert!(poll_until(POLL_TIMEOUT, || runner(&node, bot)["objective"]
         .contains("completed")));
-    assert!((position(&node, bot) - 1238.0).abs() < 0.1);
+    assert!(stored_lands_at(&node, bot, 1238.0));
     outcomes(&node);
 }
 
