@@ -118,7 +118,7 @@ fn stage_quest_geometry(node: &Standalone) {
             rows.push(format!("0,{cell_x},{cell_y},50,,"));
         }
     }
-    node.assert_call("import_nav_chunks", &[&rows.join(";")]);
+    support::replace_navigation_rows(node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
@@ -240,7 +240,7 @@ fn stage_journey(node: &Standalone, case: JourneyCase) -> (String, serde_json::V
         "simple_content": node.query_rows("SELECT * FROM pkg_playerbots_seeded_quest_fixture"),
         "fixture_ownership": node.query_rows("SELECT * FROM pkg_playerbots_quest_fixture_ownership"),
         "navigation": node.query_rows("SELECT nav_enabled, nav_coverage_enabled FROM game_config WHERE id = 0"),
-        "nav_chunks": node.query_rows("SELECT key, map_id, cell_x, cell_y, base_z FROM game_nav_chunk"),
+        "nav_chunks": node.query_rows("SELECT key, base_z FROM game_navigation_cell"),
         "provisioning": node.query_rows(&format!("SELECT * FROM pkg_playerbots_provisioning WHERE character_guid = {guid}")),
         "runner": node.query_rows(&format!("SELECT * FROM pkg_playerbots_runner WHERE character_guid = {guid}")),
         "actions": node.query_rows(&format!("SELECT * FROM pkg_playerbots_action WHERE character_guid = {guid}")),
@@ -648,7 +648,7 @@ fn failure_snapshot(
         "scheduler": node.query_rows("SELECT * FROM pkg_playerbots_scheduler"),
         "navigation_config": node.query_rows("SELECT nav_enabled, nav_coverage_enabled FROM game_config WHERE id = 0"),
         "navigation_revision": node.query_rows("SELECT * FROM game_navigation_revision"),
-        "nav_chunks": node.query_rows("SELECT key, map_id, cell_x, cell_y, base_z FROM game_nav_chunk WHERE map_id = 0"),
+        "nav_chunks": node.query_rows("SELECT key, base_z FROM game_navigation_cell WHERE key < 4294967296"),
         "coverage_manifest": node.query_rows("SELECT * FROM game_vmap_nav_coverage_manifest WHERE map_id = 0"),
         "observed": observed,
     })

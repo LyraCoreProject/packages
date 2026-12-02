@@ -504,7 +504,7 @@ fn stage_completed_quest(node: &Standalone, guid: &str) {
     let rows: Vec<_> = (x - 1..=x + 1)
         .flat_map(|cx| (y - 1..=y + 1).map(move |cy| format!("0,{cx},{cy},50,,")))
         .collect();
-    node.assert_call("import_nav_chunks", &[&rows.join(";")]);
+    support::replace_navigation_rows(node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_fixture_provision_catalog", &[]);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[guid]);

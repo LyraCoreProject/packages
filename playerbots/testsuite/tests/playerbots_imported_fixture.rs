@@ -103,10 +103,7 @@ fn install_floor_and_navigation(node: &Standalone, fixture: NavigationFixture) {
         hex(&first),
         hex(&second)
     );
-    node.assert_call(
-        "import_nav_chunks",
-        &[&serde_json::to_string(&navigation).unwrap()],
-    );
+    support::replace_navigation_rows(node, &navigation);
 }
 
 fn prepare(fixture: NavigationFixture) -> Standalone {

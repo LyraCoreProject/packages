@@ -12,7 +12,6 @@
 
 use super::{pkg_playerbots_bot, pkg_playerbots_provisioning, Controller};
 use crate::package::fixture::top_threat_target;
-use crate::tables::game_nav_chunk;
 use crate::tables::{
     game_area_trigger, game_areatrigger_teleport, game_aura, game_character, game_character_quest,
     game_character_shard, game_creature_move_schedule, game_creature_quest, game_creature_spawn,
@@ -880,12 +879,7 @@ fn stage_repair_wall(ctx: &ReducerContext, priest_guid: u64, mage_guid: u64) -> 
     let obstacle_y =
         lyracore_shared::nav::sub_index(priest.y, cell_y, lyracore_shared::nav::OBS_DIM)
             .ok_or("repair wall off grid")?;
-    let key = lyracore_shared::terrain::cell_key(priest.map_id, cell_x, cell_y);
-    let mut chunk = ctx
-        .db
-        .game_nav_chunk()
-        .key()
-        .find(key)
+    let mut chunk = crate::package::fixture::navigation_cell(ctx, priest.map_id, cell_x, cell_y)
         .ok_or("repair wall needs the declared flat navigation")?;
     if chunk.walk.len() != lyracore_shared::nav::WALK_BYTES {
         return Err("repair wall found an invalid walkability grid".to_string());
@@ -927,7 +921,7 @@ fn stage_repair_wall(ctx: &ReducerContext, priest_guid: u64, mage_guid: u64) -> 
             priest.z + 4.0,
         );
     }
-    ctx.db.game_nav_chunk().key().update(chunk);
+    crate::package::fixture::put_navigation_cells(ctx, priest.map_id, vec![chunk])?;
     if crate::actor::movement::has_los(
         ctx,
         priest.map_id,

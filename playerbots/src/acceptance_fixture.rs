@@ -20,11 +20,11 @@ use super::{
     pkg_playerbots_bot, pkg_playerbots_runner, ActionKind, ActionOutcome, Controller, Failure,
     ObjectiveKind, PlayerbotsBot, RunnerOutcome,
 };
+use crate::tables::game_navigation_revision;
 use crate::tables::{
     game_character_quest, game_corpse_loot, game_creature_spawn, game_creature_template,
     game_graveyard, game_item_instance, game_quest_template, game_world_entity,
 };
-use crate::tables::{game_nav_chunk, game_navigation_revision};
 use spacetimedb::{reducer, table, ReducerContext, Table, Timestamp};
 
 const PLAN_REVISION: &str = "playerbots-acceptance-seed-plan-v1";
@@ -1157,15 +1157,12 @@ fn replace_local_navigation(
         .ok_or("acceptance Character is outside the navigation grid")?;
     let cell_y = lyracore_shared::terrain::cell_index(entity.y)
         .ok_or("acceptance Character is outside the navigation grid")?;
-    let chunks = ctx.db.game_nav_chunk();
     let mut keys = Vec::with_capacity(9);
+    let mut cells = Vec::with_capacity(9);
     for x in cell_x.saturating_sub(1)..=cell_x.saturating_add(1).min(1023) {
         for y in cell_y.saturating_sub(1)..=cell_y.saturating_add(1).min(1023) {
             let key = lyracore_shared::terrain::cell_key(entity.map_id, x, y);
-            chunks.key().delete(key);
-            chunks.insert(crate::tables::NavChunk {
-                key,
-                map_id: entity.map_id,
+            cells.push(crate::package::fixture::NavigationFixtureCell {
                 cell_x: x,
                 cell_y: y,
                 base_z: entity.z,
@@ -1182,6 +1179,7 @@ fn replace_local_navigation(
             keys.push(key);
         }
     }
+    crate::package::fixture::put_navigation_cells(ctx, entity.map_id, cells)?;
     crate::package::fixture::record_navigation_change(ctx)?;
     Ok(keys)
 }

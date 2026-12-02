@@ -373,7 +373,7 @@ fn import_obstacle_nav(node: &Standalone) {
             chunks.push(format!("0,{cx},{cy},50,{hex},"));
         }
     }
-    node.assert_call("import_nav_chunks", &[&chunks.join(";")]);
+    support::replace_navigation_rows(node, &chunks.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
@@ -473,7 +473,7 @@ fn playerbots_movement_replaces_a_bounded_path_before_it_expires() {
 fn playerbots_movement_cancels_a_path_after_navigation_inputs_change() {
     let (node, bot) = parked_movement("playerbots-waypoint-geometry");
     let before = position(&node, &bot);
-    node.assert_call("import_nav_chunks", &["0,400,400,0,,"]);
+    support::replace_navigation_rows(&node, "0,400,400,0,,");
     assert!(poll_until(Duration::from_secs(2), || node
         .query_rows(&format!(
             "SELECT dur_ms FROM game_creature_spline WHERE guid = {bot}"
@@ -621,7 +621,7 @@ fn playerbots_movement_stop_after_navigation_inputs_change_keeps_the_stored_poin
     let (node, bots) = fixture("playerbots-stop-halted-path", "1");
     let bot = &bots[0];
     let stopped = stop_walking_route(&node, bot, || {
-        node.assert_call("import_nav_chunks", &["0,400,400,0,,"]);
+        support::replace_navigation_rows(&node, "0,400,400,0,,");
     });
     let points = path_points(&stopped.leg["path"]);
     let start = coordinates(&stopped.leg, ["sx", "sy", "sz"]);
@@ -2738,20 +2738,14 @@ fn playerbots_runner_fixture_navigation_handles_both_grid_edges() {
             "0,1022,1022,0,,;0,1022,1023,0,,;0,1023,1022,0,,;0,1023,1023,0,,",
         ),
     ] {
-        node.assert_call(
-            "import_nav_chunks",
-            &[&serde_json::to_string(&format!("{edge_chunks};0,512,512,0,,")).unwrap()],
-        );
-        assert_eq!(node.query_rows("SELECT key FROM game_nav_chunk").len(), 5);
+        support::replace_navigation_rows(&node, &format!("{edge_chunks};0,512,512,0,,"));
+        assert_eq!(support::navigation_cells(&node).len(), 5);
         node.assert_sql(&format!(
             "UPDATE game_world_entity SET x = {coordinate}, y = {coordinate} WHERE guid = {}",
             bots[0]
         ));
         node.assert_call("playerbots_fixture_runner_clear_navigation", &[&bots[0]]);
-        let remaining = node.query_rows("SELECT cell_x, cell_y FROM game_nav_chunk");
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0]["cell_x"], "512");
-        assert_eq!(remaining[0]["cell_y"], "512");
+        assert_eq!(support::navigation_cells(&node), vec![(0, 512, 512)]);
     }
     outcomes(&node);
 }

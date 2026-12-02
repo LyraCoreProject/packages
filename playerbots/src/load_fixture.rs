@@ -4,8 +4,7 @@
     reason = "debug fixtures stage and assert stored rows"
 )]
 
-use crate::package::fixture::TerrainFixtureCell;
-use crate::tables::game_nav_chunk;
+use crate::package::fixture::{NavigationFixtureCell, TerrainFixtureCell};
 use spacetimedb::{reducer, table, ReducerContext, SpacetimeType, Table};
 
 use super::{pkg_playerbots_bot, pkg_playerbots_runner, Controller};
@@ -55,6 +54,7 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
     let mut keys = Vec::new();
     let mut blocked = Vec::new();
     let mut terrain = Vec::new();
+    let mut navigation = Vec::new();
     for x in x0.min(x1)..=x0.max(x1) {
         for y in y0.min(y1)..=y0.max(y1) {
             let key = cell_key(0, x, y);
@@ -63,7 +63,7 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
                 sub_center(y, WALK_DIM / 2, WALK_DIM),
             );
             if crate::actor::movement::ground_z(ctx, 0, center.0, center.1).is_some()
-                || ctx.db.game_nav_chunk().key().find(key).is_some()
+                || crate::package::fixture::navigation_cell(ctx, 0, x, y).is_some()
             {
                 return Err("load geometry must not replace existing input".to_string());
             }
@@ -89,9 +89,7 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
                     }
                 }
             }
-            ctx.db.game_nav_chunk().insert(crate::tables::NavChunk {
-                key,
-                map_id: 0,
+            navigation.push(NavigationFixtureCell {
                 cell_x: x,
                 cell_y: y,
                 base_z: ORIGIN.2,
@@ -105,6 +103,7 @@ fn route_geometry(ctx: &ReducerContext) -> Result<(Vec<u64>, Vec<LoadBlockedCell
         return Err("load route has no blocked navigation cells".to_string());
     }
     crate::package::fixture::put_terrain_cells(ctx, 0, terrain)?;
+    crate::package::fixture::put_navigation_cells(ctx, 0, navigation)?;
     crate::package::fixture::record_navigation_change(ctx)?;
     Ok((keys, blocked))
 }

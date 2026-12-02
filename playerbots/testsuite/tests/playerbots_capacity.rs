@@ -87,12 +87,7 @@ fn playerbots_capacity_starting_areas_use_imported_starts_and_refuse_partial_bat
             }
         }
         support::put_terrain_cells(&node, map, &terrain);
-        for batch in navigation.chunks(64) {
-            node.assert_call(
-                "import_nav_chunks_append",
-                &[&serde_json::to_string(&batch.join(";")).unwrap()],
-            );
-        }
+        support::put_navigation_rows(&node, &navigation.join(";"));
         if area_index == 0 {
             let population_before = population();
             node.assert_sql("DELETE FROM game_start_position WHERE race_class = 264");
@@ -195,20 +190,18 @@ fn playerbots_capacity_starting_areas_use_imported_starts_and_refuse_partial_bat
     };
     node.assert_sql("UPDATE game_area SET parent_area_id = 14 WHERE id = 215");
     assert_unplaceable_batch("red-cloud-mesa");
-    let navigation = node.query_rows("SELECT cell_x, cell_y FROM game_nav_chunk WHERE map_id = 0");
-    node.assert_sql("DELETE FROM game_nav_chunk WHERE map_id = 0");
+    let navigation: Vec<_> = support::navigation_cells(&node)
+        .into_iter()
+        .filter(|&(map, _, _)| map == 0)
+        .collect();
+    node.assert_call("debug_clear_navigation_cells", &["0"]);
     assert_unplaceable_batch("northshire");
     let blocked = "00".repeat(lyracore_shared::nav::WALK_BYTES);
-    for batch in navigation.chunks(64) {
-        let packed: Vec<_> = batch
-            .iter()
-            .map(|row| format!("0,{},{},50,{blocked},", row["cell_x"], row["cell_y"]))
-            .collect();
-        node.assert_call(
-            "import_nav_chunks_append",
-            &[&serde_json::to_string(&packed.join(";")).unwrap()],
-        );
-    }
+    let packed: Vec<_> = navigation
+        .iter()
+        .map(|(_, x, y)| format!("0,{x},{y},50,{blocked},"))
+        .collect();
+    support::put_navigation_rows(&node, &packed.join(";"));
     assert_unplaceable_batch("northshire");
     assert!(!node
         .call(

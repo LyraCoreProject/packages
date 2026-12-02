@@ -27,12 +27,7 @@ fn starting_area(name: &str, start_z: f32, surfaces: &[[[f32; 3]; 4]]) -> Standa
         }
     }
     super::support::put_terrain_cells(&node, 0, &ground);
-    for batch in navigation.chunks(64) {
-        node.assert_call(
-            "import_nav_chunks_append",
-            &[&serde_json::to_string(&batch.join(";")).unwrap()],
-        );
-    }
+    super::support::put_navigation_rows(&node, &navigation.join(";"));
     let mut cells = BTreeMap::<(u16, u16), Vec<vmap::VmapTri>>::new();
     for surface in surfaces {
         for verts in [
@@ -262,16 +257,7 @@ fn starting_area_direct_routes_remain_available_after_searches_are_exhausted() {
             rows.push(format!("0,{cx},{cy},50,{hex},"));
         }
     }
-    for (index, batch) in rows.chunks(64).enumerate() {
-        node.assert_call(
-            if index == 0 {
-                "import_nav_chunks"
-            } else {
-                "import_nav_chunks_append"
-            },
-            &[&serde_json::to_string(&batch.join(";")).unwrap()],
-        );
-    }
+    super::support::replace_navigation_rows(&node, &rows.join(";"));
     node.assert_call(
         "playerbots_spawn_starting_area",
         &["\"northshire\"", "50", "{\"frozen\":[]}"],
