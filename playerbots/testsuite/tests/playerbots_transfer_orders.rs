@@ -101,7 +101,7 @@ fn setup(mode: u8) -> (Party, Instant) {
     let rows: Vec<_> = (x - 5..=x + 5)
         .flat_map(|cx| (y - 5..=y + 5).map(move |cy| format!("0,{cx},{cy},25.7612,,")))
         .collect();
-    node.assert_call("import_nav_chunks", &[&rows.join(";")]);
+    support::replace_navigation_rows(&node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("provision_account", &[r#""PB010ORDERS""#, "[]", "[]"]);
     let account = one(
