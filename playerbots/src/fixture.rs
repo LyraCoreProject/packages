@@ -3027,11 +3027,10 @@ pub fn playerbots_fixture_runner_stage_completed_quest_wait(
     let targets: Vec<_> = ctx
         .db
         .game_world_entity()
-        .by_map()
-        .filter(&destination.map_id)
+        .by_cell()
+        .filter((destination.map_id, destination.instance_id))
         .filter(|entity| {
-            crate::actor::in_same_partition(entity, destination.map_id, destination.instance_id)
-                && !entity.is_player()
+            !entity.is_player()
                 && entity.entry == target_entry
                 && !entity.dead
         })
@@ -3116,11 +3115,10 @@ pub fn playerbots_fixture_runner_stage_completed_quest_fight(
     let other_targets: Vec<_> = ctx
         .db
         .game_world_entity()
-        .by_map()
-        .filter(&target_map)
+        .by_cell()
+        .filter((target_map, target_instance))
         .filter(|entity| {
-            crate::actor::in_same_partition(entity, target_map, target_instance)
-                && entity.guid != target_guid
+            entity.guid != target_guid
                 && entity.entry == retained.target.target_entry
                 && !entity.dead
         })
