@@ -922,7 +922,7 @@ fn playerbots_recovery_defers_a_moving_leader_and_allows_a_real_self_heal() {
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
-fn playerbots_recovery_invalidates_failed_work_after_an_actual_navigation_import() {
+fn playerbots_recovery_invalidates_failed_work_after_a_navigation_change() {
     let mut node = Standalone::start("playerbots-recovery-geometry");
     node.publish_module();
     record_inputs(&node);

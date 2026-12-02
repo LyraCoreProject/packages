@@ -73,10 +73,14 @@ pub fn put_navigation_rows(node: &Standalone, rows: &str) {
     }
 }
 
-/// Deletes every fixture navigation cell, then writes `rows` as `put_navigation_rows` does.
+/// Clears the fixture navigation of every map, then writes `rows` as `put_navigation_rows` does.
 #[allow(dead_code)]
 pub fn replace_navigation_rows(node: &Standalone, rows: &str) {
-    node.assert_sql("DELETE FROM game_navigation_cell");
+    for map in node.query_rows(
+        "SELECT map_id FROM game_geometry_generation WHERE kind = 1 AND source_identity = 'fixture'",
+    ) {
+        node.assert_call("debug_clear_navigation_cells", &[&map["map_id"]]);
+    }
     put_navigation_rows(node, rows);
 }
 

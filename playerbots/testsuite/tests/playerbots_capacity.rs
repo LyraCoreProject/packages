@@ -194,7 +194,7 @@ fn playerbots_capacity_starting_areas_use_imported_starts_and_refuse_partial_bat
         .into_iter()
         .filter(|&(map, _, _)| map == 0)
         .collect();
-    node.assert_sql("DELETE FROM game_navigation_cell WHERE key < 4294967296");
+    node.assert_call("debug_clear_navigation_cells", &["0"]);
     assert_unplaceable_batch("northshire");
     let blocked = "00".repeat(lyracore_shared::nav::WALK_BYTES);
     let packed: Vec<_> = navigation
