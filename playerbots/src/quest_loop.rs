@@ -186,8 +186,9 @@ fn search_entities(
         for gy in gy0..=gy1 {
             let cell = lyracore_shared::spatial::grid_cell_id(gx, gy);
             for entity in entities
-                .by_cell_entry()
-                .filter((me.map_id, me.instance_id, cell, 1u32..))
+                .by_cell()
+                .filter((me.map_id, me.instance_id, cell))
+                .filter(|entity| entity.entry >= 1)
             {
                 if scanned == RAW_ENTITY_LIMIT {
                     return EntitySearch {
