@@ -1012,18 +1012,29 @@ fn playerbots_recovery_invalidates_failed_work_after_an_actual_navigation_import
         failed_fight.contains("coverage = (unknown = ())"),
         "{before}"
     );
-    node.assert_call("import_nav_chunks_append", &["\"0,999,999,0,,\""]);
+    support::put_navigation_rows(&node, "0,999,999,0,,");
     let imported = row(
         &node,
         "SELECT revision FROM game_navigation_revision WHERE id = 0",
     );
-    let refused = node.call("import_nav_chunks_append", &["\"0,998,999,0,,;invalid\""]);
+    let walkable = serde_json::json!({
+        "cell_x": 998, "cell_y": 999, "base_z": 0.0,
+        "walk": vec![0xff; lyracore_shared::nav::WALK_BYTES], "obs": [],
+    });
+    let invalid =
+        serde_json::json!({"cell_x": 997, "cell_y": 999, "base_z": 0.0, "walk": [0], "obs": []});
+    let refused = node.call(
+        "debug_put_navigation_cells",
+        &["0", &serde_json::json!([walkable, invalid]).to_string()],
+    );
     let unchanged = row(
         &node,
         "SELECT revision FROM game_navigation_revision WHERE id = 0",
     );
-    let refused_rows =
-        node.query_rows("SELECT key FROM game_nav_chunk WHERE cell_x = 998 AND cell_y = 999");
+    let refused_rows = node.query_rows(&format!(
+        "SELECT key FROM game_navigation_cell WHERE key = {}",
+        lyracore_shared::terrain::cell_key(0, 998, 999)
+    ));
     node.assert_call(
         "playerbots_recovery_fixture_pass_and_park_movement",
         &[&guid],
@@ -1728,7 +1739,7 @@ fn stage_quest_geometry(node: &Standalone) {
             rows.push(format!("0,{cell_x},{cell_y},50,,"));
         }
     }
-    node.assert_call("import_nav_chunks", &[&rows.join(";")]);
+    support::replace_navigation_rows(&node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 

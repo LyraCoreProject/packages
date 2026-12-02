@@ -846,7 +846,7 @@ fn playerbots_recovery_unreachable_quest_ender_defers_and_preserves_the_quest() 
         "character": node.query_rows(&format!("SELECT guid, x, y, map_id, instance_id FROM game_world_entity WHERE guid = {guid}")),
         "ender": node.query_rows(&format!("SELECT guid, x, y, z, map_id, instance_id FROM game_world_entity WHERE guid = {UNREACHABLE_ENDER}")),
         "actions": actions(&node, &guid),
-        "navigation": node.query_rows("SELECT key, map_id, cell_x, cell_y, base_z, walk, obs FROM game_nav_chunk WHERE map_id = 0"),
+        "navigation": node.query_rows("SELECT key, base_z, walk, obs FROM game_navigation_cell WHERE key < 4294967296"),
     });
     save(&node, "unreachable-ender-start", initial.clone());
     let ender = &initial["ender"][0];

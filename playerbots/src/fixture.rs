@@ -14,7 +14,6 @@ use super::{
     PlayerbotsBot,
 };
 use super::{pkg_playerbots_personality, pkg_playerbots_rotation};
-use crate::tables::game_nav_chunk;
 use crate::tables::{
     game_account, game_character, game_creature_spawn, game_creature_template, game_group,
     game_group_member, game_quest_objective, game_quest_template,
@@ -1819,7 +1818,6 @@ pub fn playerbots_fixture_companion_wall(
     let obs_sub = lyracore_shared::nav::sub_index(wall_x, cx, lyracore_shared::nav::OBS_DIM)
         .ok_or("wall off grid")?;
     for cell_y in cy.saturating_sub(1)..=cy.saturating_add(1).min(1023) {
-        let key = lyracore_shared::terrain::cell_key(caster.map_id, cx, cell_y);
         let mut walk = vec![255; lyracore_shared::nav::WALK_BYTES];
         let mut obs = vec![lyracore_shared::nav::OBS_NONE; lyracore_shared::nav::OBS_BYTES];
         for sub_y in 0..lyracore_shared::nav::WALK_DIM {
@@ -1828,16 +1826,17 @@ pub fn playerbots_fixture_companion_wall(
         for sub_y in 0..lyracore_shared::nav::OBS_DIM {
             lyracore_shared::nav::obs_raise(&mut obs, caster.z, obs_sub, sub_y, caster.z + 4.0);
         }
-        ctx.db.game_nav_chunk().key().delete(key);
-        ctx.db.game_nav_chunk().insert(crate::tables::NavChunk {
-            key,
-            map_id: caster.map_id,
-            cell_x: cx,
-            cell_y,
-            base_z: caster.z,
-            walk,
-            obs,
-        });
+        crate::package::fixture::put_navigation_cells(
+            ctx,
+            caster.map_id,
+            vec![crate::package::fixture::NavigationFixtureCell {
+                cell_x: cx,
+                cell_y,
+                base_z: caster.z,
+                walk,
+                obs,
+            }],
+        )?;
     }
     if crate::actor::movement::has_los(
         ctx,
@@ -1963,17 +1962,17 @@ pub fn playerbots_fixture_blocked_quest(ctx: &ReducerContext, guid: u64) -> Resu
     let cy = lyracore_shared::terrain::cell_index(me.y).ok_or("fixture off grid")?;
     for x in cx.saturating_sub(1)..=cx.saturating_add(1).min(1023) {
         for y in cy.saturating_sub(1)..=cy.saturating_add(1).min(1023) {
-            let key = lyracore_shared::terrain::cell_key(me.map_id, x, y);
-            ctx.db.game_nav_chunk().key().delete(key);
-            ctx.db.game_nav_chunk().insert(crate::tables::NavChunk {
-                key,
-                map_id: me.map_id,
-                cell_x: x,
-                cell_y: y,
-                base_z: me.z,
-                walk: vec![0; lyracore_shared::nav::WALK_BYTES],
-                obs: vec![20; lyracore_shared::nav::OBS_BYTES],
-            });
+            crate::package::fixture::put_navigation_cells(
+                ctx,
+                me.map_id,
+                vec![crate::package::fixture::NavigationFixtureCell {
+                    cell_x: x,
+                    cell_y: y,
+                    base_z: me.z,
+                    walk: vec![0; lyracore_shared::nav::WALK_BYTES],
+                    obs: vec![20; lyracore_shared::nav::OBS_BYTES],
+                }],
+            )?;
         }
     }
     if crate::actor::movement::has_los(
@@ -2058,21 +2057,21 @@ pub fn playerbots_fixture_partial_route(ctx: &ReducerContext, guid: u64) -> Resu
     let nx = lyracore_shared::nav::sub_index(wall_x, cx, lyracore_shared::nav::WALK_DIM)
         .ok_or("fixture wall off grid")?;
     for y in cy - 4..=cy + 4 {
-        let key = lyracore_shared::terrain::cell_key(me.map_id, cx, y);
         let mut walk = vec![255; lyracore_shared::nav::WALK_BYTES];
         for ny in 0..lyracore_shared::nav::WALK_DIM {
             lyracore_shared::nav::walk_set(&mut walk, nx, ny, false);
         }
-        ctx.db.game_nav_chunk().key().delete(key);
-        ctx.db.game_nav_chunk().insert(crate::tables::NavChunk {
-            key,
-            map_id: me.map_id,
-            cell_x: cx,
-            cell_y: y,
-            base_z: me.z,
-            walk,
-            obs: vec![lyracore_shared::nav::OBS_NONE; lyracore_shared::nav::OBS_BYTES],
-        });
+        crate::package::fixture::put_navigation_cells(
+            ctx,
+            me.map_id,
+            vec![crate::package::fixture::NavigationFixtureCell {
+                cell_x: cx,
+                cell_y: y,
+                base_z: me.z,
+                walk,
+                obs: vec![lyracore_shared::nav::OBS_NONE; lyracore_shared::nav::OBS_BYTES],
+            }],
+        )?;
     }
     Ok(())
 }
@@ -3428,15 +3427,13 @@ pub fn playerbots_fixture_runner_clear_navigation(
     let me = crate::actor::live_entity(ctx, guid)?;
     let cx = lyracore_shared::terrain::cell_index(me.x).ok_or("fixture off grid")?;
     let cy = lyracore_shared::terrain::cell_index(me.y).ok_or("fixture off grid")?;
+    let mut cells = Vec::new();
     for x in cx.saturating_sub(1)..=cx.saturating_add(1).min(1023) {
         for y in cy.saturating_sub(1)..=cy.saturating_add(1).min(1023) {
-            ctx.db
-                .game_nav_chunk()
-                .key()
-                .delete(lyracore_shared::terrain::cell_key(me.map_id, x, y));
+            cells.push((x, y));
         }
     }
-    Ok(())
+    crate::package::fixture::remove_navigation_cells(ctx, me.map_id, &cells)
 }
 
 #[reducer]

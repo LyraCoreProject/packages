@@ -244,7 +244,7 @@ fn node_evidence_with_cooldowns(node: &Standalone, case: &str, cooldown_table: &
         "melee": node.query_rows("SELECT * FROM game_melee_attack"),
         "threat": node.query_rows("SELECT * FROM game_threat"),
         "splines": node.query_rows("SELECT * FROM game_creature_spline"),
-        "nav_chunks": node.query_rows("SELECT key, map_id, cell_x, cell_y, base_z, walk, obs FROM game_nav_chunk"),
+        "nav_chunks": node.query_rows("SELECT key, base_z, walk, obs FROM game_navigation_cell"),
         "coverage_manifests": node.query_rows("SELECT * FROM game_vmap_nav_coverage_manifest"),
     });
     std::fs::write(path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();

@@ -29,6 +29,69 @@ pub fn terrain_cell(
     })
 }
 
+/// Writes navigation `rows` into the fixture navigation, as `debug_put_navigation_cells` does.
+/// Rows are `map,x,y,base_z,walk,obs` separated by `;`, with `walk` and `obs` in hex; an empty
+/// `walk` is all walkable and an empty `obs` holds no obstruction.
+#[allow(dead_code)]
+pub fn put_navigation_rows(node: &Standalone, rows: &str) {
+    let hex = |text: &str| -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("navigation row hex"))
+            .collect()
+    };
+    let mut by_map: std::collections::BTreeMap<u32, Vec<serde_json::Value>> = Default::default();
+    for row in rows.split(';').filter(|row| !row.is_empty()) {
+        let fields: Vec<&str> = row.split(',').collect();
+        assert_eq!(fields.len(), 6, "navigation row {row}");
+        let walk = if fields[4].is_empty() {
+            vec![0xff; lyracore_shared::nav::WALK_BYTES]
+        } else {
+            hex(fields[4])
+        };
+        by_map
+            .entry(fields[0].parse().unwrap())
+            .or_default()
+            .push(serde_json::json!({
+                "cell_x": fields[1].parse::<u16>().unwrap(),
+                "cell_y": fields[2].parse::<u16>().unwrap(),
+                "base_z": fields[3].parse::<f32>().unwrap(),
+                "walk": walk,
+                "obs": hex(fields[5]),
+            }));
+    }
+    for (map_id, cells) in by_map {
+        for batch in cells.chunks(32) {
+            node.assert_call(
+                "debug_put_navigation_cells",
+                &[
+                    &map_id.to_string(),
+                    &serde_json::Value::from(batch.to_vec()).to_string(),
+                ],
+            );
+        }
+    }
+}
+
+/// Deletes every fixture navigation cell, then writes `rows` as `put_navigation_rows` does.
+#[allow(dead_code)]
+pub fn replace_navigation_rows(node: &Standalone, rows: &str) {
+    node.assert_sql("DELETE FROM game_navigation_cell");
+    put_navigation_rows(node, rows);
+}
+
+/// The (map, cell x, cell y) of each navigation cell the Shard holds.
+#[allow(dead_code)]
+pub fn navigation_cells(node: &Standalone) -> Vec<(u32, u16, u16)> {
+    node.query_rows("SELECT key FROM game_navigation_cell")
+        .iter()
+        .map(|row| {
+            let key: u64 = row["key"].parse().unwrap();
+            ((key >> 32) as u32, (key >> 16) as u16, key as u16)
+        })
+        .collect()
+}
+
 /// Writes `cells` into the fixture terrain of `map_id`, 64 at a time.
 #[allow(dead_code)]
 pub fn put_terrain_cells(node: &Standalone, map_id: u32, cells: &[serde_json::Value]) {

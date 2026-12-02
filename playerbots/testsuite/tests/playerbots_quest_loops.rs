@@ -28,7 +28,7 @@ fn stage_quest_geometry(node: &Standalone) {
             rows.push(format!("0,{cell_x},{cell_y},50,,"));
         }
     }
-    node.assert_call("import_nav_chunks", &[&rows.join(";")]);
+    support::replace_navigation_rows(&node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
@@ -473,8 +473,7 @@ fn record(node: &Standalone, suffix: &str) {
     });
     let smite_header = node.query_rows("SELECT * FROM game_spell WHERE spell_id = 585");
     let smite_effect = node.query_rows("SELECT * FROM game_spell_effect WHERE spell_id = 585");
-    let nav_chunks = node
-        .query_rows("SELECT key, map_id, cell_x, cell_y, base_z, walk, obs FROM game_nav_chunk");
+    let nav_chunks = node.query_rows("SELECT key, base_z, walk, obs FROM game_navigation_cell");
     let seeded_geometry_identity =
         (!nav_chunks.is_empty()).then_some("playerbots-synthetic-nav-v1");
     let smite_fixture = named_loop.then(|| {

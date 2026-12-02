@@ -266,14 +266,10 @@ pub fn playerbots_recovery_fixture_block_quest_target(
 fn block_navigation(ctx: &ReducerContext, me: &crate::tables::WorldEntity) -> Result<(), String> {
     let cx = lyracore_shared::terrain::cell_index(me.x).ok_or("fixture off grid")?;
     let cy = lyracore_shared::terrain::cell_index(me.y).ok_or("fixture off grid")?;
-    use crate::tables::game_nav_chunk;
+    let mut cells = Vec::new();
     for x in cx.saturating_sub(1)..=cx.saturating_add(1).min(1023) {
         for y in cy.saturating_sub(1)..=cy.saturating_add(1).min(1023) {
-            let key = lyracore_shared::terrain::cell_key(me.map_id, x, y);
-            ctx.db.game_nav_chunk().key().delete(key);
-            ctx.db.game_nav_chunk().insert(crate::tables::NavChunk {
-                key,
-                map_id: me.map_id,
+            cells.push(crate::package::fixture::NavigationFixtureCell {
                 cell_x: x,
                 cell_y: y,
                 base_z: me.z,
@@ -282,7 +278,7 @@ fn block_navigation(ctx: &ReducerContext, me: &crate::tables::WorldEntity) -> Re
             });
         }
     }
-    Ok(())
+    crate::package::fixture::put_navigation_cells(ctx, me.map_id, cells)
 }
 
 /// The near wall forces a first leg west, while the distant wall exhausts the bounded search east.
@@ -295,7 +291,6 @@ pub fn playerbots_recovery_fixture_partial_route(
     require_fixture(ctx)?;
     super::fixture::playerbots_fixture_partial_route(ctx, character_guid)?;
     let me = crate::actor::live_entity(ctx, character_guid)?;
-    use crate::tables::game_nav_chunk;
     let mut chunks = std::collections::BTreeMap::new();
     for x in -16..=8 {
         for y in -16..=16 {
@@ -305,21 +300,16 @@ pub fn playerbots_recovery_fixture_partial_route(
             let (px, py) = (me.x + x as f32 * 0.25, me.y + y as f32 * 0.25);
             let cx = lyracore_shared::terrain::cell_index(px).ok_or("fixture off grid")?;
             let cy = lyracore_shared::terrain::cell_index(py).ok_or("fixture off grid")?;
-            let key = lyracore_shared::terrain::cell_key(me.map_id, cx, cy);
-            let chunk = chunks.entry(key).or_insert_with(|| {
-                ctx.db
-                    .game_nav_chunk()
-                    .key()
-                    .find(key)
-                    .unwrap_or(crate::tables::NavChunk {
-                        key,
-                        map_id: me.map_id,
+            let chunk = chunks.entry((cx, cy)).or_insert_with(|| {
+                crate::package::fixture::navigation_cell(ctx, me.map_id, cx, cy).unwrap_or(
+                    crate::package::fixture::NavigationFixtureCell {
                         cell_x: cx,
                         cell_y: cy,
                         base_z: me.z,
                         walk: vec![255; lyracore_shared::nav::WALK_BYTES],
                         obs: vec![lyracore_shared::nav::OBS_NONE; lyracore_shared::nav::OBS_BYTES],
-                    })
+                    },
+                )
             });
             let nx = lyracore_shared::nav::sub_index(px, cx, lyracore_shared::nav::WALK_DIM)
                 .ok_or("fixture off grid")?;
@@ -328,10 +318,7 @@ pub fn playerbots_recovery_fixture_partial_route(
             lyracore_shared::nav::walk_set(&mut chunk.walk, nx, ny, false);
         }
     }
-    for (key, chunk) in chunks {
-        ctx.db.game_nav_chunk().key().delete(key);
-        ctx.db.game_nav_chunk().insert(chunk);
-    }
+    crate::package::fixture::put_navigation_cells(ctx, me.map_id, chunks.into_values().collect())?;
     super::fixture::playerbots_fixture_runner_select_cohort(ctx, character_guid)
 }
 
