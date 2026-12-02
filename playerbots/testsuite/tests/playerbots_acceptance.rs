@@ -118,7 +118,7 @@ fn stage_quest_geometry(node: &Standalone) {
             rows.push(format!("0,{cell_x},{cell_y},50,,"));
         }
     }
-    support::replace_navigation_rows(&node, &rows.join(";"));
+    support::replace_navigation_rows(node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 

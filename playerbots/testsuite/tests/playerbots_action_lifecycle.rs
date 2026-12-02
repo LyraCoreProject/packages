@@ -130,7 +130,7 @@ fn stage_geometry(node: &Standalone) {
             rows.push(format!("0,{cell_x},{cell_y},50,,"));
         }
     }
-    support::replace_navigation_rows(&node, &rows.join(";"));
+    support::replace_navigation_rows(node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
@@ -143,7 +143,7 @@ fn stage_exit_geometry(node: &Standalone) {
             rows.push(format!("36,{x},{y},{},,", EXIT_SOURCE.2));
         }
     }
-    support::replace_navigation_rows(&node, &rows.join(";"));
+    support::replace_navigation_rows(node, &rows.join(";"));
     node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
