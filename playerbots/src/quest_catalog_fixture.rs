@@ -763,6 +763,7 @@ pub fn playerbots_quest_loop_fixture_stage_simple_gameobject(
             rew_rep_value_5: 0,
             reward_spell: 0,
             reward_spell_cast: 0,
+            condition_id: 0,
         });
     for (id, role) in [
         (SEEDED_USE_RELATION_START, crate::actor::quest_role::START),
@@ -1249,6 +1250,7 @@ fn insert_quest(
             rew_rep_value_5: 0,
             reward_spell: 0,
             reward_spell_cast: 0,
+            condition_id: 0,
         });
     let start_kind = if matches!(start, 55 | 56) {
         CatalogEntityKind::GameObject
@@ -1474,6 +1476,7 @@ pub fn playerbots_quest_fixture_stage(
             event_entry: 0,
             event_reversed: false,
             equal_chance: false,
+            condition_id: 0,
         });
     }
     let gameobject_loot = ctx.db.game_gameobject_loot();
@@ -1487,6 +1490,7 @@ pub fn playerbots_quest_fixture_stage(
         group_id: 0,
         quest_only: true,
         min_count: 0,
+        condition_id: 0,
     });
     quest_catalog::refresh_catalog(ctx, "unknown");
     Ok(())
