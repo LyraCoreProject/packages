@@ -834,6 +834,19 @@ fn companion_creature(
         life_seq: 1,
         instance_id: 0,
         source_guid: 0,
+        wander_distance: 0.0,
+        respawn_max_secs: 0,
+        spawn_flags: 0,
+        stand_state: 0,
+        sheath_state: 1,
+        emote_state: 0,
+        mount_display_id: -1,
+        aura_1: 0,
+        aura_2: 0,
+        aura_3: 0,
+        aura_4: 0,
+        health_percent: 100,
+        mana_percent: 100,
     };
     ctx.db.game_creature_spawn().guid().delete(guid);
     let spawn = ctx.db.game_creature_spawn().insert(spawn);
@@ -1897,6 +1910,19 @@ pub fn playerbots_fixture_blocked_quest(ctx: &ReducerContext, guid: u64) -> Resu
         life_seq: 1,
         instance_id: 0,
         source_guid: 0,
+        wander_distance: 0.0,
+        respawn_max_secs: 0,
+        spawn_flags: 0,
+        stand_state: 0,
+        sheath_state: 1,
+        emote_state: 0,
+        mount_display_id: -1,
+        aura_1: 0,
+        aura_2: 0,
+        aura_3: 0,
+        aura_4: 0,
+        health_percent: 100,
+        mana_percent: 100,
     };
     ctx.db.game_creature_spawn().guid().delete(target_guid);
     let spawn = ctx.db.game_creature_spawn().insert(spawn);
@@ -2113,6 +2139,19 @@ pub fn playerbots_fixture_runner_second_attacker(
         life_seq: 1,
         instance_id: 0,
         source_guid: 0,
+        wander_distance: 0.0,
+        respawn_max_secs: 0,
+        spawn_flags: 0,
+        stand_state: 0,
+        sheath_state: 1,
+        emote_state: 0,
+        mount_display_id: -1,
+        aura_1: 0,
+        aura_2: 0,
+        aura_3: 0,
+        aura_4: 0,
+        health_percent: 100,
+        mana_percent: 100,
     };
     ctx.db.game_creature_spawn().guid().delete(second_guid);
     let spawn = ctx.db.game_creature_spawn().insert(spawn);

@@ -116,6 +116,19 @@ fn stage_creature(
         life_seq: 1,
         instance_id,
         source_guid: 0,
+        wander_distance: 0.0,
+        respawn_max_secs: 0,
+        spawn_flags: 0,
+        stand_state: 0,
+        sheath_state: 1,
+        emote_state: 0,
+        mount_display_id: -1,
+        aura_1: 0,
+        aura_2: 0,
+        aura_3: 0,
+        aura_4: 0,
+        health_percent: 100,
+        mana_percent: 100,
     };
     let mut entity =
         crate::package::fixture::build_creature_entity(&spawn, &template, 0, instance_id);
