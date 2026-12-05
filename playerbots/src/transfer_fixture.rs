@@ -105,6 +105,7 @@ fn declare_route(ctx: &ReducerContext, route: FixtureRoute) -> Result<(), String
             z: route.landing.2,
             o: route.landing.3,
             name: route.name.to_string(),
+            condition_id: 0,
         });
     Ok(())
 }

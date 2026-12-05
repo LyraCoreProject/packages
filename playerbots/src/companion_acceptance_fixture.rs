@@ -588,6 +588,7 @@ fn declare_exit_route(ctx: &ReducerContext) -> Result<(), String> {
             z: EXIT_LANDING.2,
             o: EXIT_LANDING.3,
             name: "Deadmines - Leaving (companion acceptance fixture)".to_string(),
+            condition_id: 0,
         });
     Ok(())
 }
