@@ -192,6 +192,7 @@ pub fn playerbots_transfer_orders_stage(
             z: LANDING.2,
             o: LANDING.3,
             name: "Deadmines - Entering".to_string(),
+            condition_id: 0,
         });
     // Keep the first real Target leg pending while the caller records and changes partition facts.
     crate::package::fixture::declare_next_movement_tick(ctx, TimeDuration::from_micros(60_000_000))
