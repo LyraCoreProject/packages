@@ -1388,6 +1388,8 @@ pub fn playerbots_fixture_roles_record_only_attack(
             leash_y: 0.0,
             swing_error: 0,
             swing_check_ms: 0,
+            swing_interval_ms: 0,
+            offhand_swing_interval_ms: 0,
         },
     );
     runner_due_for(ctx, guid)?;
