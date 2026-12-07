@@ -399,7 +399,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
         assert_eq!(after[runner]["path_pending"], "false");
     }
     // The pinned predecessor lacks watched-faction selection, rest display state, drunk value,
-    // the Show Helm and Show Cloak flags and the PvP flags.
+    // the Show Helm and Show Cloak flags, the PvP flags and a Form's own power.
     let mut expected_characters = before["character"].clone();
     for character in expected_characters.as_array_mut().unwrap() {
         for (field, default) in [
@@ -409,6 +409,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
             ("hide_equipment_flags", "0"),
             ("pvp_flagged", "false"),
             ("pvp_desired", "false"),
+            ("form_power", "0"),
         ] {
             assert!(character
                 .as_object_mut()
