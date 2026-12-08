@@ -630,6 +630,12 @@ The shipped rotation and kit gain Heroic Strike only when both still match a pre
 catalogue. Any Operator customization preserves both tables.
 The `class_defaults_revision` Config row records that check once. Later Operator deletions remain
 in place even when they happen to recreate a preceding catalogue.
+The Paladin rotations keep Seal of Righteousness 21084 up, the rank whose Judgement Core casts;
+Core supersedes the starting 20154 with it. A Paladin bot below level 4 cannot learn 21084 or
+Judgement, so it casts no Seal. A rotation row has no level gate or fallback spell, so 20154 does
+not stay in the catalogue. The shipped rows that still name 20154 move to 21084 only when both
+tables match the catalogue before that change; `seal_of_righteousness_revision` records the check
+once.
 An ungrouped Cohort returns to its roster home point. A bot-led party does not activate companion
 control. A membership whose parent Group is unavailable holds the existing objective and records the
 typed failure. The transitional Legacy executor remains only for populated rows that have not yet
