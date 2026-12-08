@@ -451,6 +451,83 @@ pub(crate) fn ensure_defaults(ctx: &ReducerContext) {
         }
     }
     crate::package::ensure_config_default(ctx, PACKAGE, "class_defaults_revision", "1");
+    if config_value(ctx, "seal_of_righteousness_revision").is_none() {
+        upgrade_seal_of_righteousness(ctx);
+    }
+    crate::package::ensure_config_default(ctx, PACKAGE, "seal_of_righteousness_revision", "1");
+}
+
+// Core supersedes Seal of Righteousness 20154 with 21084; earlier shipped catalogues named 20154.
+const FIRST_SEAL_OF_RIGHTEOUSNESS: u32 = 20154;
+const SEAL_OF_RIGHTEOUSNESS: u32 = 21084;
+
+fn before_seal_upgrade(row: RotationSeed) -> RotationSeed {
+    let (class, role, priority, spell_id, condition, threshold_pct) = row;
+    let spell_id = if spell_id == SEAL_OF_RIGHTEOUSNESS {
+        FIRST_SEAL_OF_RIGHTEOUSNESS
+    } else {
+        spell_id
+    };
+    (class, role, priority, spell_id, condition, threshold_pct)
+}
+
+/// Move the shipped rows from 20154 to 21084 only when both tables match the catalogue before it.
+fn upgrade_seal_of_righteousness(ctx: &ReducerContext) {
+    let rotations = ctx.db.pkg_playerbots_rotation();
+    let kits = ctx.db.pkg_playerbots_kit();
+    let stored: Vec<PlayerbotsRotation> =
+        rotations.iter().take(DEFAULT_ROTATIONS.len() + 1).collect();
+    let stored_kit: Vec<PlayerbotsKit> = kits.iter().take(DEFAULT_ROTATIONS.len() + 1).collect();
+    let seeds: Vec<RotationSeed> = stored
+        .iter()
+        .map(|row| {
+            (
+                row.class,
+                row.role,
+                row.priority,
+                row.spell_id,
+                row.condition,
+                row.threshold_pct,
+            )
+        })
+        .collect();
+    let kit: Vec<_> = stored_kit
+        .iter()
+        .map(|row| (row.class, row.role, row.spell_id))
+        .collect();
+    if !matches_seal_catalogue_before(&seeds, &kit) {
+        return;
+    }
+    for mut row in stored
+        .into_iter()
+        .filter(|row| row.spell_id == FIRST_SEAL_OF_RIGHTEOUSNESS)
+    {
+        row.spell_id = SEAL_OF_RIGHTEOUSNESS;
+        rotations.id().update(row);
+    }
+    for mut row in stored_kit
+        .into_iter()
+        .filter(|row| row.spell_id == FIRST_SEAL_OF_RIGHTEOUSNESS)
+    {
+        row.spell_id = SEAL_OF_RIGHTEOUSNESS;
+        kits.id().update(row);
+    }
+}
+
+fn matches_seal_catalogue_before(rotations: &[RotationSeed], kit: &[(u8, u8, u32)]) -> bool {
+    let mut stored = rotations.to_vec();
+    let mut stored_kit = kit.to_vec();
+    stored.sort_unstable();
+    stored_kit.sort_unstable();
+    let mut before: Vec<_> = DEFAULT_ROTATIONS
+        .iter()
+        .copied()
+        .map(before_seal_upgrade)
+        .collect();
+    let mut before_kit = kit_for(before.iter().copied());
+    before.sort_unstable();
+    before_kit.sort_unstable();
+    stored == before && stored_kit == before_kit
 }
 
 type RotationSeed = (u8, u8, u8, u32, u8, u8);
@@ -540,21 +617,37 @@ fn default_additions(rotations: &[RotationSeed], kit: &[(u8, u8, u32)]) -> Vec<R
     let mut stored_kit = kit.to_vec();
     stored.sort_unstable();
     stored_kit.sort_unstable();
-    for before_starter_roles in [false, true] {
-        let mut preceding: Vec<_> = DEFAULT_ROTATIONS
+    // A catalogue from before the Seal upgrade gains its additions first; the Seal upgrade follows.
+    for before_seal in [false, true] {
+        let shipped: Vec<_> = DEFAULT_ROTATIONS
             .iter()
             .copied()
-            .filter(|row| row.3 != 78 && (!before_starter_roles || !is_starter_role_rotation(row)))
+            .map(|row| {
+                if before_seal {
+                    before_seal_upgrade(row)
+                } else {
+                    row
+                }
+            })
             .collect();
-        let mut preceding_kit = kit_for(preceding.iter().copied());
-        preceding.sort_unstable();
-        preceding_kit.sort_unstable();
-        if stored == preceding && stored_kit == preceding_kit {
-            return DEFAULT_ROTATIONS
+        for before_starter_roles in [false, true] {
+            let mut preceding: Vec<_> = shipped
                 .iter()
                 .copied()
-                .filter(|row| !preceding.contains(row))
+                .filter(|row| {
+                    row.3 != 78 && (!before_starter_roles || !is_starter_role_rotation(row))
+                })
                 .collect();
+            let mut preceding_kit = kit_for(preceding.iter().copied());
+            preceding.sort_unstable();
+            preceding_kit.sort_unstable();
+            if stored == preceding && stored_kit == preceding_kit {
+                return shipped
+                    .iter()
+                    .copied()
+                    .filter(|row| !preceding.contains(row))
+                    .collect();
+            }
         }
     }
     vec![]
@@ -614,7 +707,7 @@ const DEFAULT_ROTATIONS: &[(u8, u8, u8, u32, u8, u8)] = &[
         class::PALADIN,
         ROLE_TANK,
         1,
-        20154,
+        SEAL_OF_RIGHTEOUSNESS,
         cond::SELF_MISSING_AURA,
         0,
     ),
@@ -649,7 +742,7 @@ const DEFAULT_ROTATIONS: &[(u8, u8, u8, u32, u8, u8)] = &[
         class::PALADIN,
         ROLE_DPS,
         0,
-        20154,
+        SEAL_OF_RIGHTEOUSNESS,
         cond::SELF_MISSING_AURA,
         0,
     ),
@@ -1038,6 +1131,46 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_the_catalogue_before_the_seal_upgrade_moves_to_seal_of_righteousness_21084() {
+        let before: Vec<_> = DEFAULT_ROTATIONS
+            .iter()
+            .copied()
+            .map(before_seal_upgrade)
+            .collect();
+        assert!(before
+            .iter()
+            .any(|row| row.3 == FIRST_SEAL_OF_RIGHTEOUSNESS));
+        assert!(matches_seal_catalogue_before(
+            &before,
+            &kit_for(before.iter().copied())
+        ));
+        assert!(
+            !matches_seal_catalogue_before(DEFAULT_ROTATIONS, &default_kit()),
+            "the current catalogue has nothing to move"
+        );
+        let edited = &before[1..];
+        assert!(
+            !matches_seal_catalogue_before(edited, &kit_for(edited.iter().copied())),
+            "an Operator edit keeps 20154"
+        );
+    }
+
+    #[test]
+    fn a_catalogue_before_the_seal_upgrade_still_gains_its_additions() {
+        let preceding: Vec<_> = DEFAULT_ROTATIONS
+            .iter()
+            .copied()
+            .map(before_seal_upgrade)
+            .filter(|row| row.3 != 78)
+            .collect();
+        let additions = default_additions(&preceding, &kit_for(preceding.iter().copied()));
+        assert!(additions.iter().any(|row| row.3 == 78));
+        assert!(additions
+            .iter()
+            .all(|row| row.3 != SEAL_OF_RIGHTEOUSNESS && row.3 != FIRST_SEAL_OF_RIGHTEOUSNESS));
+    }
 
     #[test]
     fn every_rotation_spell_is_in_its_own_class_role_kit() {
