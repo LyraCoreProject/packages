@@ -102,6 +102,8 @@ fn stage_creature(
     template.aggro_range = 0;
     let template = ctx.db.game_creature_template().insert(template);
     let spawn = crate::tables::CreatureSpawn {
+        has_addon: false,
+        visibility_mod: 0.0,
         guid,
         entry,
         map_id,

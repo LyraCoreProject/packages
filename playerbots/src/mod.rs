@@ -79,6 +79,7 @@ mod transfer_recovery_fixture;
 pub(crate) use companion_acceptance_fixture::{
     playerbots_companion_acceptance_observe_damage,
     playerbots_companion_acceptance_observe_finished_cast,
+    playerbots_companion_acceptance_observe_impact,
     playerbots_companion_acceptance_observe_resolved_cast,
     playerbots_companion_acceptance_observe_tick, sweep_delete_pkg_playerbots_companion_acceptance,
     sweep_delete_pkg_playerbots_companion_cast_receipt,

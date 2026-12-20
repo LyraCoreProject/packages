@@ -188,6 +188,13 @@ fn seed_gameobject(
     let templates = ctx.db.game_gameobject_template();
     if templates.entry().find(entry).is_none() {
         templates.insert(crate::tables::GameObjectTemplate {
+            flags: 0,
+            bound_min_x: 0.0,
+            bound_min_y: 0.0,
+            bound_min_z: 0.0,
+            bound_max_x: 0.0,
+            bound_max_y: 0.0,
+            bound_max_z: 0.0,
             entry,
             type_id,
             display_id,
@@ -207,6 +214,8 @@ fn seed_gameobject(
     crate::tables::GameObject::delete(ctx, guid);
     let (grid_x, grid_y) = lyracore_shared::spatial::grid_cell(x, y);
     crate::tables::GameObject {
+        animation_progress: 100,
+        spawn_flags: 0,
         guid,
         template_entry: entry,
         map_id: MAP_ID,
@@ -381,6 +390,8 @@ fn install_instance(ctx: &ReducerContext, map_id: u32, instance_id: u64) -> Resu
         )),
         None => {
             instances.insert(GameInstance {
+                blackwing_done: 0,
+                molten_core_progress: 0,
                 instance_id,
                 map_id,
                 party_id: 0,

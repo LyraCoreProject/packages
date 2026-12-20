@@ -285,7 +285,7 @@ fn select_live_target(
     let claims = super::target_claims::TargetClaims::read(ctx, me.guid);
     let mut deferred = false;
     let mut read_limited = false;
-    let mut eligible: Vec<_> = search
+    let eligible: Vec<_> = search
         .rows
         .into_iter()
         .filter(|target| crate::actor::attack_target_gate(ctx, me, target.guid).is_ok())

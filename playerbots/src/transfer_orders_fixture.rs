@@ -171,6 +171,10 @@ pub fn playerbots_transfer_orders_stage(
     ctx.db
         .game_area_trigger()
         .insert(crate::tables::GameAreaTrigger {
+            condition_id: 0,
+            cooldown: 0,
+            script_id: 0,
+            script_name: "<legacy>".into(),
             id: 78,
             map_id: 0,
             x: SOURCE.0,
@@ -185,6 +189,8 @@ pub fn playerbots_transfer_orders_stage(
     ctx.db
         .game_areatrigger_teleport()
         .insert(crate::tables::AreatriggerTeleport {
+            message: String::new(),
+            required_level: 0,
             trigger_id: 78,
             target_map: 36,
             x: LANDING.0,
