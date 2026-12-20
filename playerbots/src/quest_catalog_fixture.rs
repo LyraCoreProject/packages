@@ -529,6 +529,8 @@ fn insert_alternative_gameobject(ctx: &ReducerContext, entry: u32) -> Result<u64
     let (grid_x, grid_y) = lyracore_shared::spatial::grid_cell(x, y);
     crate::tables::GameObject::delete(ctx, guid);
     crate::tables::GameObject {
+        animation_progress: 100,
+        spawn_flags: 0,
         guid,
         template_entry: original.template_entry,
         map_id: original.map_id,
@@ -1111,6 +1113,8 @@ fn insert_creature(ctx: &ReducerContext, entry: u32, x: f32, y: f32, z: f32) -> 
         .db
         .game_creature_spawn()
         .insert(crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid,
             entry,
             map_id: 0,
@@ -1160,6 +1164,13 @@ fn insert_gameobject(
     ctx.db
         .game_gameobject_template()
         .insert(crate::tables::GameObjectTemplate {
+            flags: 0,
+            bound_min_x: 0.0,
+            bound_min_y: 0.0,
+            bound_min_z: 0.0,
+            bound_max_x: 0.0,
+            bound_max_y: 0.0,
+            bound_max_z: 0.0,
             entry,
             type_id,
             display_id: 259,
@@ -1176,6 +1187,8 @@ fn insert_gameobject(
         });
     let guid = gameobject_guid(entry);
     crate::tables::GameObject {
+        animation_progress: 100,
+        spawn_flags: 0,
         guid,
         template_entry: entry,
         map_id,
@@ -1495,6 +1508,7 @@ pub fn playerbots_quest_fixture_stage(
     let gameobject_loot = ctx.db.game_gameobject_loot();
     gameobject_loot.id().delete(GAMEOBJECT_LOOT_ID);
     gameobject_loot.insert(crate::tables::GameObjectLoot {
+        equal_chance: false,
         id: GAMEOBJECT_LOOT_ID,
         loot_id: CHEST_LOOT,
         item_entry: 11119,
@@ -1728,6 +1742,8 @@ pub(super) fn stage_named_with_rotation(
         let x = character.x + 160.0 + offset as f32 * 0.4;
         let y = character.y + (offset % 2) as f32 * 0.4;
         let spawn = crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid,
             entry: 6,
             map_id: character.map_id,
@@ -1813,6 +1829,8 @@ pub fn playerbots_quest_loop_fixture_stage_search_limit(
         let guid =
             (0xF130u64 << 48) | (u64::from(SEARCH_LIMIT_ENTRY) << 24) | offset.saturating_add(1);
         let spawn = crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid,
             entry: SEARCH_LIMIT_ENTRY,
             map_id: character.map_id,
@@ -1967,6 +1985,8 @@ pub fn playerbots_quest_loop_fixture_stage_corpse_limit(
     for offset in 10..19u64 {
         let guid = creature_guid(source.entry).saturating_add(offset);
         let spawn = crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid,
             entry: source.entry,
             map_id: character.map_id,
@@ -2057,6 +2077,8 @@ pub fn playerbots_quest_loop_fixture_stage_corpse_limit_with_live_alternative(
         .db
         .game_creature_spawn()
         .insert(crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid: alternative_guid,
             entry: source.entry,
             map_id: character.map_id,
@@ -3277,6 +3299,8 @@ pub fn playerbots_recovery_fixture_restore_simple_gameobject(
         return Err("simple GameObject is already present".to_string());
     }
     crate::tables::GameObject {
+        animation_progress: 100,
+        spawn_flags: 0,
         guid: destination.guid,
         template_entry: template.entry,
         map_id: destination.map_id,

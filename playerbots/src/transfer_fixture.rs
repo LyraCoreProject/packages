@@ -84,6 +84,10 @@ fn declare_route(ctx: &ReducerContext, route: FixtureRoute) -> Result<(), String
     ctx.db
         .game_area_trigger()
         .insert(crate::tables::GameAreaTrigger {
+            condition_id: 0,
+            cooldown: 0,
+            script_id: 0,
+            script_name: "<legacy>".into(),
             id: route.trigger,
             map_id: route.source_map,
             x: route.source.0,
@@ -98,6 +102,8 @@ fn declare_route(ctx: &ReducerContext, route: FixtureRoute) -> Result<(), String
     ctx.db
         .game_areatrigger_teleport()
         .insert(crate::tables::AreatriggerTeleport {
+            message: String::new(),
+            required_level: 0,
             trigger_id: route.trigger,
             target_map: route.target_map,
             x: route.landing.0,

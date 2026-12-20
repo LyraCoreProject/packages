@@ -16,8 +16,7 @@ use crate::tables::{
     game_area_trigger, game_areatrigger_teleport, game_aura, game_character, game_character_quest,
     game_character_shard, game_creature_move_schedule, game_creature_quest, game_creature_spawn,
     game_group, game_group_member, game_group_member_partition, game_group_roster_revision,
-    game_item_instance, game_quest_objective, game_quest_template, game_spell_cast_event,
-    game_spell_impact_event, game_world_entity,
+    game_item_instance, game_quest_objective, game_quest_template, game_world_entity,
 };
 use spacetimedb::{reducer, table, Identity, ReducerContext, ScheduleAt, Table};
 use std::collections::BTreeSet;
@@ -37,11 +36,8 @@ const COMBAT_RECEIPT_LIMIT: usize = 12;
 // Three 1,000-health pulls can require 150 fixture spell impacts at 20 damage each. The remaining
 // rows cover the declared one-time armor, Fortitude, heal, and terminal in-flight casts.
 const CAST_RECEIPT_LIMIT: usize = 256;
-const CAST_EVENT_READ_LIMIT: usize = 256;
 const IMPACT_RECEIPT_LIMIT: usize = 256;
-const IMPACT_EVENT_READ_LIMIT: usize = 256;
 const CAST_GO_KIND: u8 = 2;
-const IMPACT_FAILURE_EVENT_OVERFLOW: u8 = 1;
 const IMPACT_FAILURE_RECEIPT_OVERFLOW: u8 = 2;
 const IMPACT_FAILURE_EVENT_CHANGED: u8 = 3;
 const REPAIR_WALL_HALF_OBSTACLE_CELLS: usize = 4;
@@ -143,7 +139,7 @@ pub struct CompanionImpactReceipt {
 pub struct CompanionImpactStatus {
     #[primary_key]
     pub id: u8,
-    // 1 source-event read overflow, 2 receipt capacity overflow, 3 retained event changed.
+    // 1 reserved for legacy source-event overflow, 2 receipt capacity overflow, 3 retained event changed.
     pub failure: u8,
     pub failure_event_id: u64,
 }
@@ -218,61 +214,26 @@ crate::game_hook!(on_damage_taken, fn playerbots_companion_acceptance_observe_da
     }
 });
 
-crate::game_hook!(on_cast_resolved, fn playerbots_companion_acceptance_observe_resolved_cast(ctx, payload) {
+crate::game_hook!(on_fixture_spell_cast, fn playerbots_companion_acceptance_observe_resolved_cast(ctx, event) {
+    if event.cast_time_ms != 0 || event.kind != CAST_GO_KIND || event.is_interrupted {
+        return;
+    }
     let Some(plan) = ctx.db.pkg_playerbots_companion_acceptance().id().find(0) else {
         return;
     };
     if plan.begun_micros == 0
-        || ![
-            plan.warrior_guid,
-            plan.priest_guid,
-            plan.mage_one_guid,
-            plan.mage_two_guid,
-        ]
-        .contains(&payload.caster_guid)
-        || !plan
-            .enemy_guids
-            .iter()
-            .copied()
-            .chain([plan.leader_guid, plan.mage_one_guid])
-            .any(|target| target == payload.target_guid)
+        || !observed_cast_participant(&plan, event.caster_guid)
+        || !observed_cast_target(&plan, event.target_guid)
     {
         return;
     }
     let receipts = ctx.db.pkg_playerbots_companion_cast_receipt();
-    let retained: Vec<_> = receipts.iter().take(CAST_RECEIPT_LIMIT + 1).collect();
-    if retained.len() > CAST_RECEIPT_LIMIT {
-        return;
-    }
-    let cast_events: Vec<_> = ctx
-        .db
-        .game_spell_cast_event()
-        .iter()
-        .take(CAST_EVENT_READ_LIMIT + 1)
-        .collect();
-    if cast_events.len() > CAST_EVENT_READ_LIMIT {
-        return;
-    }
-    let matching_events: Vec<_> = cast_events
-        .into_iter()
-        .filter(|event| {
-            event.caster_guid == payload.caster_guid
-                && event.target_guid == payload.target_guid
-                && event.spell_id == payload.spell_id
-                && event.created_at == ctx.timestamp
-                && event.cast_time_ms == 0
-                && event.kind == CAST_GO_KIND
-                && !event.is_interrupted
-        })
-        .take(2)
-        .collect();
-    if retained.len() < CAST_RECEIPT_LIMIT && matching_events.len() == 1 {
-        let event = &matching_events[0];
+    if receipts.iter().take(CAST_RECEIPT_LIMIT).count() < CAST_RECEIPT_LIMIT {
         receipts.insert(CompanionCastReceipt {
             id: 0,
-            caster_guid: payload.caster_guid,
-            target_guid: payload.target_guid,
-            spell_id: payload.spell_id,
+            caster_guid: event.caster_guid,
+            target_guid: event.target_guid,
+            spell_id: event.spell_id,
             source_event_id: event.id,
             scheduled_id: 0,
             damage: event.damage,
@@ -281,7 +242,7 @@ crate::game_hook!(on_cast_resolved, fn playerbots_companion_acceptance_observe_r
                 .db
                 .game_world_entity()
                 .guid()
-                .find(payload.target_guid)
+                .find(event.target_guid)
                 .map_or(0, |target| target.health),
             resolved_micros: ctx.timestamp.to_micros_since_unix_epoch(),
             finished_micros: 0,
@@ -336,7 +297,17 @@ fn observed_cast_target(plan: &CompanionAcceptance, target_guid: u64) -> bool {
         .any(|candidate| candidate == target_guid)
 }
 
-fn capture_spell_impacts(ctx: &ReducerContext, plan: &CompanionAcceptance) {
+crate::game_hook!(on_fixture_spell_impact, fn playerbots_companion_acceptance_observe_impact(ctx, impact) {
+    let Some(plan) = ctx.db.pkg_playerbots_companion_acceptance().id().find(0) else {
+        return;
+    };
+    if plan.begun_micros == 0
+        || impact.created_at.to_micros_since_unix_epoch() < plan.begun_micros
+        || !observed_cast_participant(&plan, impact.caster_guid)
+        || !observed_cast_target(&plan, impact.target_guid)
+    {
+        return;
+    }
     let statuses = ctx.db.pkg_playerbots_companion_impact_status();
     let Some(mut status) = statuses.id().find(0) else {
         return;
@@ -345,62 +316,38 @@ fn capture_spell_impacts(ctx: &ReducerContext, plan: &CompanionAcceptance) {
         return;
     }
     let receipts = ctx.db.pkg_playerbots_companion_impact_receipt();
-    let mut receipt_count = receipts.iter().take(IMPACT_RECEIPT_LIMIT + 1).count();
-    if receipt_count > IMPACT_RECEIPT_LIMIT {
-        status.failure = IMPACT_FAILURE_RECEIPT_OVERFLOW;
-        statuses.id().update(status);
-        return;
-    }
-    let mut impacts: Vec<_> = ctx
-        .db
-        .game_spell_impact_event()
-        .iter()
-        .take(IMPACT_EVENT_READ_LIMIT + 1)
-        .collect();
-    if impacts.len() > IMPACT_EVENT_READ_LIMIT {
-        status.failure = IMPACT_FAILURE_EVENT_OVERFLOW;
-        statuses.id().update(status);
-        return;
-    }
-    impacts.sort_by_key(|event| (event.created_at.to_micros_since_unix_epoch(), event.id));
-    for impact in impacts.into_iter().filter(|event| {
-        event.created_at.to_micros_since_unix_epoch() >= plan.begun_micros
-            && observed_cast_participant(plan, event.caster_guid)
-            && observed_cast_target(plan, event.target_guid)
-    }) {
-        let impact_micros = impact.created_at.to_micros_since_unix_epoch();
-        if let Some(receipt) = receipts.source_event_id().find(impact.id) {
-            if receipt.caster_guid != impact.caster_guid
-                || receipt.target_guid != impact.target_guid
-                || receipt.spell_id != impact.spell_id
-                || receipt.damage != impact.damage
-                || receipt.impact_micros != impact_micros
-            {
-                status.failure = IMPACT_FAILURE_EVENT_CHANGED;
-                status.failure_event_id = impact.id;
-                statuses.id().update(status);
-                return;
-            }
-            continue;
-        }
-        if receipt_count >= IMPACT_RECEIPT_LIMIT {
-            status.failure = IMPACT_FAILURE_RECEIPT_OVERFLOW;
+    let receipt_count = receipts.iter().take(IMPACT_RECEIPT_LIMIT).count();
+    let impact_micros = impact.created_at.to_micros_since_unix_epoch();
+    if let Some(receipt) = receipts.source_event_id().find(impact.id) {
+        if receipt.caster_guid != impact.caster_guid
+            || receipt.target_guid != impact.target_guid
+            || receipt.spell_id != impact.spell_id
+            || receipt.damage != impact.damage
+            || receipt.impact_micros != impact_micros
+        {
+            status.failure = IMPACT_FAILURE_EVENT_CHANGED;
             status.failure_event_id = impact.id;
             statuses.id().update(status);
             return;
         }
-        receipts.insert(CompanionImpactReceipt {
-            source_event_id: impact.id,
-            caster_guid: impact.caster_guid,
-            target_guid: impact.target_guid,
-            spell_id: impact.spell_id,
-            damage: impact.damage,
-            impact_micros,
-            observed_micros: ctx.timestamp.to_micros_since_unix_epoch(),
-        });
-        receipt_count += 1;
+        return;
     }
-}
+    if receipt_count >= IMPACT_RECEIPT_LIMIT {
+        status.failure = IMPACT_FAILURE_RECEIPT_OVERFLOW;
+        status.failure_event_id = impact.id;
+        statuses.id().update(status);
+        return;
+    }
+    receipts.insert(CompanionImpactReceipt {
+        source_event_id: impact.id,
+        caster_guid: impact.caster_guid,
+        target_guid: impact.target_guid,
+        spell_id: impact.spell_id,
+        damage: impact.damage,
+        impact_micros,
+        observed_micros: ctx.timestamp.to_micros_since_unix_epoch(),
+    });
+});
 
 crate::game_tick_pass!(fn playerbots_companion_acceptance_observe_tick(ctx) {
     let Some(plan) = ctx.db.pkg_playerbots_companion_acceptance().id().find(0) else {
@@ -409,7 +356,6 @@ crate::game_tick_pass!(fn playerbots_companion_acceptance_observe_tick(ctx) {
     if plan.begun_micros == 0 {
         return;
     }
-    capture_spell_impacts(ctx, &plan);
     let combat_receipts = ctx.db.pkg_playerbots_companion_combat_receipt();
     let mut receipt_count = combat_receipts
         .iter()
@@ -567,6 +513,10 @@ fn declare_exit_route(ctx: &ReducerContext) -> Result<(), String> {
     ctx.db
         .game_area_trigger()
         .insert(crate::tables::GameAreaTrigger {
+            condition_id: 0,
+            cooldown: 0,
+            script_id: 0,
+            script_name: "<legacy>".into(),
             id: EXIT_TRIGGER,
             map_id: 36,
             x: EXIT_SOURCE.0,
@@ -581,6 +531,8 @@ fn declare_exit_route(ctx: &ReducerContext) -> Result<(), String> {
     ctx.db
         .game_areatrigger_teleport()
         .insert(crate::tables::AreatriggerTeleport {
+            message: String::new(),
+            required_level: 0,
             trigger_id: EXIT_TRIGGER,
             target_map: 0,
             x: EXIT_LANDING.0,

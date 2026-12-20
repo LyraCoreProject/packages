@@ -820,6 +820,8 @@ fn companion_creature(
     ctx.db.game_creature_template().entry().delete(entry);
     let template = ctx.db.game_creature_template().insert(template);
     let spawn = crate::tables::CreatureSpawn {
+        has_addon: false,
+        visibility_mod: 0.0,
         guid,
         entry,
         map_id: 0,
@@ -1205,6 +1207,7 @@ pub fn playerbots_fixture_roles_overflow(
                 .unwrap_or(now);
             for index in 0..65 {
                 crate::tables::Aura {
+                    modifier_mask_high: 0,
                     id: 0,
                     target_guid: guid,
                     caster_guid: guid,
@@ -1253,6 +1256,9 @@ pub fn playerbots_fixture_roles_overflow(
         3 => {
             for index in 0..25 {
                 ctx.db.game_threat().insert(crate::tables::ThreatEntry {
+                    current_victim: false,
+                    millionths: 0,
+                    temporary_threat: 0,
                     id: 0,
                     creature_guid: 5_098_800 + index,
                     source_guid: guid,
@@ -1264,6 +1270,9 @@ pub fn playerbots_fixture_roles_overflow(
             let enemy = companion_creature(ctx, OVERFLOW_ENEMY_ENTRY, 1216.0, 1200.0, 50.0, None)?;
             let sources = if kind == 4 { 80 } else { 81 };
             ctx.db.game_threat().insert(crate::tables::ThreatEntry {
+                current_victim: false,
+                millionths: 0,
+                temporary_threat: 0,
                 id: 0,
                 creature_guid: enemy,
                 source_guid: guid,
@@ -1271,6 +1280,9 @@ pub fn playerbots_fixture_roles_overflow(
             });
             for index in 1..sources {
                 ctx.db.game_threat().insert(crate::tables::ThreatEntry {
+                    current_victim: false,
+                    millionths: 0,
+                    temporary_threat: 0,
                     id: 0,
                     creature_guid: enemy,
                     source_guid: 5_098_900 + index,
@@ -1377,6 +1389,11 @@ pub fn playerbots_fixture_roles_record_only_attack(
     crate::tables::MeleeAttack::insert(
         ctx,
         crate::tables::MeleeAttack {
+            chase_failed: false,
+            chase_sample: None,
+            rout_remaining_ms: None,
+            rout_resume_ms: 0,
+            unreachable_since_ms: 0,
             attacker_guid: guid,
             target_guid,
             last_swing_ms: 4_242,
@@ -1898,6 +1915,8 @@ pub fn playerbots_fixture_blocked_quest(ctx: &ReducerContext, guid: u64) -> Resu
     ctx.db.game_creature_template().entry().delete(entry);
     let template = ctx.db.game_creature_template().insert(template);
     let spawn = crate::tables::CreatureSpawn {
+        has_addon: false,
+        visibility_mod: 0.0,
         guid: target_guid,
         entry,
         map_id: me.map_id,
@@ -2127,6 +2146,8 @@ pub fn playerbots_fixture_runner_second_attacker(
     first.max_health = 1_000;
     first.update(ctx);
     let spawn = crate::tables::CreatureSpawn {
+        has_addon: false,
+        visibility_mod: 0.0,
         guid: second_guid,
         entry,
         map_id: me.map_id,

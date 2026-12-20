@@ -2221,6 +2221,8 @@ fn stage_level_gap_sources(
             )
         };
         let spawn = crate::tables::CreatureSpawn {
+            has_addon: false,
+            visibility_mod: 0.0,
             guid,
             entry: LEVEL_GAP_SOURCE_ENTRY,
             map_id: character.map_id,
