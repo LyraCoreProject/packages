@@ -10,10 +10,9 @@ use super::{
 };
 use crate::tables::game_bot_transfer_intent;
 use crate::tables::{
-    game_character, game_character_quest, game_corpse_loot, game_creature_loot,
-    game_creature_quest, game_creature_spline, game_creature_template, game_group,
-    game_group_member, game_melee_attack, game_quest_event_requirement, game_quest_objective,
-    game_quest_template, game_threat,
+    game_character_quest, game_corpse_loot, game_creature_loot, game_creature_quest,
+    game_creature_spline, game_creature_template, game_group, game_group_member, game_melee_attack,
+    game_quest_event_requirement, game_quest_objective, game_quest_template, game_threat,
 };
 
 /// How long a bot waits between decisions. The tick pass fires every half second; a bot that
@@ -294,7 +293,6 @@ fn get_back_up(
     record_goal(ctx, bot.character_guid, goal::RESURRECTING, now);
     match outcome {
         Ok(()) if step == DeathStep::Resurrect => {
-            clear_pending_ghost(ctx, me.guid);
             spacetimedb::log::info!(
                 "playerbots: bot {} resurrected at the graveyard and resumes what it was doing",
                 me.guid
@@ -308,22 +306,6 @@ fn get_back_up(
             )
         }
     }
-}
-
-/// Forget that the bot was a ghost, now that it is not one.
-///
-/// The carry column is written by the core's own persist and read back by whoever rebuilds the
-/// entity. A real player clears it by logging in; a bot never logs in, so a stale `true` would make
-/// the next rebuild — an ordinary Shard arrival — put a living bot back in the world as a corpse.
-fn clear_pending_ghost(ctx: &ReducerContext, character_guid: u64) {
-    let Some(mut character) = crate::actor::character_by_guid(ctx, character_guid) else {
-        return;
-    };
-    if !character.pending_ghost {
-        return;
-    }
-    character.pending_ghost = false;
-    ctx.db.game_character().guid().update(character);
 }
 
 // ---- the goal row ------------------------------------------------------------------------------

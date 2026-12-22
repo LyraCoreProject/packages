@@ -599,7 +599,6 @@ impl PlayerbotsRunner {
         self.combat_progress = None;
         self.cast_progress = None;
         self.quest_progress.clear();
-        self.progress_age_micros = None;
         self.last_target_health = None;
         self.defense_target = None;
         self.companion_heal_target_guid = None;
@@ -755,11 +754,16 @@ fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
 crate::game_hook!(on_shard_start, fn playerbots_shard_started(ctx, _payload) {
     for bot in ctx.db.pkg_playerbots_bot().iter() {
         if let Some(mut state) = PlayerbotsRunner::load(ctx, bot.character_guid) {
+            let row = |state: &PlayerbotsRunner| spacetimedb::sats::bsatn::to_vec(state).ok();
+            let before = row(&state);
             if state.foreground.is_some() {
                 state.last_outcome = RunnerOutcome::Cancelled;
             }
             state.forget_surroundings();
-            state.save(ctx);
+            // A save counts as an observation, and a bot that kept nothing was not observed.
+            if row(&state) != before {
+                state.save(ctx);
+            }
         }
         actions::forget(ctx, bot.character_guid);
     }
