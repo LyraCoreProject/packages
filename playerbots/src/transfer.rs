@@ -92,27 +92,8 @@ pub(super) fn normalize(
         .map_or(0, |objective| objective.identity);
     let purpose = checkpoint_purpose(ctx, state, now);
     state.generation = generation;
-    state.foreground = None;
-    state.chosen = None;
-    state.candidate_order.clear();
-    state.movement_progress = None;
-    state.combat_progress = None;
-    state.cast_progress = None;
-    state.quest_progress.clear();
-    state.progress_age_micros = None;
-    state.last_target_health = None;
-    state.defense_target = None;
-    state.companion_heal_target_guid = None;
-    state.companion_fight_target_guid = None;
-    state.companion_buff_target_guid = None;
-    state.transitions = 0;
-    state.route_expansions = 0;
-    state.route_budget = 0;
-    state.retry_candidate = None;
-    state.deferred_destinations.clear();
+    state.forget_surroundings();
     state.next_eligible_micros = now;
-    state.recovery = None;
-    state.solo_target_guid = 0;
     state.transfer_checkpoint = Some(TransferCheckpoint {
         intent_id,
         controller_generation: generation,

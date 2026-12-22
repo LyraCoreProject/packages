@@ -2212,14 +2212,8 @@ fn follow_across_partitions(
     moved.map_id = leader.map_id;
     moved.instance_id = leader.instance_id;
     place(&mut moved, leader_at.x, leader_at.y, leader_at.z);
+    // Core saves the whole Character with its new partition.
     moved.update(ctx);
-    if let Some(mut character) = crate::actor::character_by_guid(ctx, me.guid) {
-        character.map_id = leader.map_id;
-        character.x = leader_at.x;
-        character.y = leader_at.y;
-        character.z = leader_at.z;
-        ctx.db.game_character().guid().update(character);
-    }
     true
 }
 
