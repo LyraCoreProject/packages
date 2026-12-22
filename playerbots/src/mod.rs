@@ -872,10 +872,11 @@ fn spawn_one(
     character.home_x = x;
     character.home_y = y;
     character.home_z = z;
-    let character = chars.guid().update(character);
-    let account_id = character.account_id;
-    let entity = crate::package::character::build_player_entity(ctx, &character);
-    entity.insert(ctx);
+    // Zero marks a Character that was never in the world, so it enters with full vitals.
+    character.health = 0;
+    let account_id = chars.guid().update(character).account_id;
+    crate::actor::restore_sessionless_body(ctx, guid)
+        .ok_or_else(|| format!("bot character {guid} got no body"))?;
 
     let (flee_at_pct, heal_at_pct) = role_personality_defaults(role);
     ctx.db

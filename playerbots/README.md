@@ -384,10 +384,14 @@ exact durable Intent before body reconstruction.
 
 ## Durable Package rows
 
-Ordinary process restart retains these rows. Character deletion removes every Character-owned row
-through its registered indexed sweep. Successful Transfer removes source ownership through the
-same Core sweep after import. The destination either receives the retained row or rebuilds local
-state as listed below.
+A restart retains these rows, but it takes every unit out of the world. So Shard Start clears from
+the runner what a Transfer clears and deletes the action observations, because both name units and
+casts that are gone. A bot gets its body back at its next decision, and a Frozen one when it gets
+another controller.
+
+Character deletion removes every Character-owned row through its registered indexed sweep.
+Successful Transfer removes source ownership through the same Core sweep after import. The
+destination either receives the retained row or rebuilds local state as listed below.
 
 | Character-owned row | Transfer rule |
 | --- | --- |
