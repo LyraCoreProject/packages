@@ -1069,17 +1069,17 @@ fn a_member_never_leaves_and_never_asks_whether_to() {
 
 #[test]
 fn a_despawn_takes_the_quest_log_and_the_corpse_with_it() {
-    assert!(
-        crate::CHARACTER_OWNED_TABLES.contains(&"game_character_quest"),
-        "a bot's quest log is not swept when its Character is deleted, so despawning the \
-         population would leave quest rows behind"
-    );
+    for table in ["game_character_quest", "game_corpse"] {
+        assert!(
+            crate::CHARACTER_OWNED_TABLES.contains(&table),
+            "`{table}` is not Character-owned, so despawning a bot would leave its rows behind"
+        );
+    }
     let src = read_scanned("module/src/character.rs")
         .expect("module/src/character.rs is core, never an optional drop-in");
     let body = code_of(&src, "pub(crate) fn cascade_delete_character(");
     assert!(
-        body.contains("crate::Corpse::delete(ctx, crate::corpse::corpse_guid_for(character_guid))"),
-        "`cascade_delete_character` no longer deletes the corpse, so a bot despawned as a \
-         ghost would leave one standing in a field forever"
+        body.contains("crate::CHARACTER_OWNED_DELETE_SWEEPS"),
+        "`cascade_delete_character` no longer sweeps the Character-owned tables"
     );
 }

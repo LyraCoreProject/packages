@@ -589,6 +589,30 @@ impl PlayerbotsRunner {
         })
     }
 
+    /// Drops what names a unit, a cast or a route around the body that the Character has left. The
+    /// objective stays, and the first decision in the next body plans for it again.
+    pub(super) fn forget_surroundings(&mut self) {
+        self.foreground = None;
+        self.chosen = None;
+        self.candidate_order.clear();
+        self.movement_progress = None;
+        self.combat_progress = None;
+        self.cast_progress = None;
+        self.quest_progress.clear();
+        self.last_target_health = None;
+        self.defense_target = None;
+        self.companion_heal_target_guid = None;
+        self.companion_fight_target_guid = None;
+        self.companion_buff_target_guid = None;
+        self.transitions = 0;
+        self.route_expansions = 0;
+        self.route_budget = 0;
+        self.retry_candidate = None;
+        self.deferred_destinations.clear();
+        self.recovery = None;
+        self.solo_target_guid = 0;
+    }
+
     pub(super) fn save(mut self, ctx: &ReducerContext) {
         self.solo_target_guid = super::target_claims::selected(ctx, &self).unwrap_or(0);
         self.observed_micros = ctx.timestamp.to_micros_since_unix_epoch();
@@ -726,6 +750,25 @@ fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
     companions
 }
 
+// Each bot comes back to the body that a restart took from it at its next decision, in `pass`.
+crate::game_hook!(on_shard_start, fn playerbots_shard_started(ctx, _payload) {
+    for bot in ctx.db.pkg_playerbots_bot().iter() {
+        if let Some(mut state) = PlayerbotsRunner::load(ctx, bot.character_guid) {
+            let row = |state: &PlayerbotsRunner| spacetimedb::sats::bsatn::to_vec(state).ok();
+            let before = row(&state);
+            if state.foreground.is_some() {
+                state.last_outcome = RunnerOutcome::Cancelled;
+            }
+            state.forget_surroundings();
+            // A save counts as an observation, and a bot that kept nothing was not observed.
+            if row(&state) != before {
+                state.save(ctx);
+            }
+        }
+        actions::forget(ctx, bot.character_guid);
+    }
+});
+
 pub(super) fn pass(ctx: &ReducerContext) {
     super::ensure_defaults(ctx);
     if super::capacity::require_capacity(ctx).is_err() {
@@ -797,7 +840,10 @@ pub(super) fn pass(ctx: &ReducerContext) {
                     }
                     LegacyPass::Transfer { return_home } => run(ctx, &bot, state, now, return_home),
                 },
-                Controller::RecordOnly => run(ctx, &bot, state, now, false),
+                Controller::RecordOnly => {
+                    let _ = super::goals::body(ctx, &bot, now);
+                    run(ctx, &bot, state, now, false);
+                }
                 Controller::Cohort => {
                     let _ = super::goals::body(ctx, &bot, now);
                     run(ctx, &bot, state, now, false);

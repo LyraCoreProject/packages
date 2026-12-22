@@ -49,12 +49,21 @@ pub struct PlayerbotsAction {
 }
 
 crate::character_owned!(delete, fn sweep_delete_pkg_playerbots_action(ctx, character_guid) {
-    let rows = ctx.db.pkg_playerbots_action();
-    for row in rows.by_character().filter(character_guid).collect::<Vec<_>>() {
-        rows.id().delete(row.id);
-    }
+    forget(ctx, character_guid);
 });
 crate::character_owned!(not_transported, fn sweep_transfer_pkg_playerbots_action());
+
+/// An observation names casts and units of the body that made it.
+pub(super) fn forget(ctx: &ReducerContext, character_guid: u64) {
+    let rows = ctx.db.pkg_playerbots_action();
+    for row in rows
+        .by_character()
+        .filter(character_guid)
+        .collect::<Vec<_>>()
+    {
+        rows.id().delete(row.id);
+    }
+}
 
 pub(super) fn observation(
     ctx: &ReducerContext,
