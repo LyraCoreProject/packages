@@ -1,5 +1,7 @@
 # LyraCore Packages
 
+[Website](https://lyracoreproject.github.io/) · [Docs](https://lyracoreproject.github.io/docs/) · [Discord](https://discord.gg/Gakp3XF3D4)
+
 This repository is LyraCore's Official Package Collection. Each visible top-level directory is one
 independently installable Package. There is no separate registry or index file.
 
@@ -8,9 +10,14 @@ This collection requires Package API version 5. Rust Packages use `actor`, `hook
 a tag, such as `api-v4`. After the compatibility checks pass on `main`, CI moves the tag for the
 checked Core revision's Package API version to that collection commit. Tags for older API versions stay at their last compatible commit.
 
-`lyracore packages add <name>` and `lyracore packages update` select the tag from the version in
-the checkout's `docs/package-api.md`. A missing tag refuses the operation. Each installed Package's
-Provenance Stamp records the exact collection commit it came from.
+A Source Checkout uses its Package API tag. A release project uses the collection commit recorded
+in its manifest, falling back to the API tag when no commit is recorded. Rust Packages compile
+into the Module and require a Source Checkout. The Official Release can apply scripts and spell changes.
+
+Each installed Package's Provenance Stamp records its source and the exact commit it came from.
+
+Start with `example-script`. See [LyraCore's Package guide](https://github.com/LyraCoreProject/LyraCore/blob/release/0.1/packages/README.md)
+for installation and update instructions.
 
 For a running development Realm:
 
@@ -41,14 +48,14 @@ Start with these Reference Packages. Each adds a small welcome at one level of t
 - [`playerbots`](playerbots/) fields a population of session-less Characters a player can group
   with, so a small realm still has a party to test content with.
 
-Packages compile into LyraCore's Module and run as trusted code. Review a Package as you would a
+Rust Packages run as trusted Module code. Review a Package as you would a
 core patch before installing it.
 
 ## Compatibility
 
 CI installs every Package into a clean checkout of
 [`LyraCoreProject/LyraCore`](https://github.com/LyraCoreProject/LyraCore) and runs the Module library
-tests against the Core revision pinned in `.github/workflows/core-tip.yml`. A Package API or
+tests against the Core revision pinned in `.github/actions/core-ref/action.yml`. A Package API or
 schema incompatibility fails the collection build.
 
 To run the same check locally against a clean LyraCore checkout:
@@ -68,3 +75,5 @@ Changes land through pull requests after the core-tip compatibility check passes
 ## License
 
 Package source in this repository is available under the [MIT License](LICENSE).
+
+LyraCore is not affiliated with, endorsed by or sponsored by Blizzard Entertainment, Inc. World of Warcraft is a trademark of Blizzard Entertainment, Inc. LyraCore ships no game client and no game files: you need your own 1.12.1 client.
