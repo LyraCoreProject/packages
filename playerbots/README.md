@@ -711,8 +711,8 @@ define deletion and Transfer for each production Package table. Publication requ
 review described in LyraCore's `docs/danger-zones.md`.
 
 The populated recovery migration starts from clean merged Core
-`c600a7cc3887508012a512c77d7fefc128cf791d` and Package Collection
-`a17e5ec7120de21fe9ccc75c3b8fcc998be35df8`. For a manual run, check out both revisions and build
+`00e87fd12f793527c9d60fdcd4ec949025753f82` and Package Collection
+`52ccca86418e66aac2d3034071be070659ca7ac7`. For a manual run, check out both revisions and build
 the preceding Module with Rust 1.93.0, target `wasm32-unknown-unknown`, profile `release`, and
 feature `debug_reducers`. Use the preceding collection's `.github/check-core-tip.sh` wrapper so
 the build includes `dungeons`, `example`, `fire_nova`, and `playerbots`. Keep an immutable copy
@@ -737,8 +737,8 @@ active for the complete test run so any Module rebuild uses the current Package 
 
 The companion migration appends nullable leader and injured-member identities to each runner row.
 Its populated upgrade case starts from merged PB-002 core
-`e6a755db0a150bbf73ad97b972fe829f20f6816c` and collection
-`155c9e401afb06d5731acedf8fc35a81dbe4aaa6`. It publishes a retained return-home objective and cast
+`e6bd8e0b8a7c0c4ffd1c44c1531c36dbc6f6894d` and collection
+`08851bb7a160b0a7e593618d5ae7df154b612dca`. It publishes a retained return-home objective and cast
 foreground, upgrades the same private Standalone, and checks that both values survive while the new
 identity fields receive their null defaults. Set `PLAYERBOTS_COMPANION_PRECEDING_WASM` to that
 immutable Wasm when running the companion target outside CI.
@@ -749,8 +749,8 @@ updates only the complete former canonical seed shape. Imported or tuned 2050 ro
 merging or publishing the source without that repair step does not change them.
 
 The durable fixture now includes populated migration. Before running the complete ignored target,
-build Module Wasm from core `be3fa67d0f0c24749230560544a3e8e8b577f61d` with collection
-`5724de1660a2628e88320914bdd5abb0c69da517`, retain an immutable copy, and set
+build Module Wasm from core `7c14033d58e10278f931b875264952cda765e1cd` with collection
+`558c02667470bce504550395d9ad022be913d8ed`, retain an immutable copy, and set
 `PLAYERBOTS_PRECEDING_WASM` to that path. Package CI performs this build automatically. The case
 publishes that preceding Wasm, populates real bot, goal, quest and action rows, then upgrades the
 same private Standalone to the current Wasm. It records both Wasm identities and asserts the old

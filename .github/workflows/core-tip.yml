@@ -234,14 +234,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: be3fa67d0f0c24749230560544a3e8e8b577f61d
+          ref: 7c14033d58e10278f931b875264952cda765e1cd
           path: preceding-core
           persist-credentials: false
       - name: Check out the preceding Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 5724de1660a2628e88320914bdd5abb0c69da517
+          ref: 558c02667470bce504550395d9ad022be913d8ed
           path: preceding-collection
           persist-credentials: false
       - name: Build the pinned preceding Wasm for populated migration
@@ -263,21 +263,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: e6a755db0a150bbf73ad97b972fe829f20f6816c
+          ref: e6bd8e0b8a7c0c4ffd1c44c1531c36dbc6f6894d
           path: preceding-pb002-core
           persist-credentials: false
       - name: Check out the merged PB-002 Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 155c9e401afb06d5731acedf8fc35a81dbe4aaa6
+          ref: 08851bb7a160b0a7e593618d5ae7df154b612dca
           path: preceding-pb002-collection
           persist-credentials: false
       - name: Check out the policy comparison Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 50e2cd10870d2cfb4a36018bbbd559f9d07c2062
+          ref: a168abb9214b18fbba32185a6e36e3cce2ad59f3
           path: comparison-collection
           persist-credentials: false
       - name: Build the merged PB-002 Wasm for populated companion migration
@@ -359,14 +359,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: dae05c1b78cfd4b59f24968ec8be41f75ce896d1
+          ref: 3d14c541a33951c7bef6a0508474cf0387713c5b
           path: preceding-roles-core
           persist-credentials: false
       - name: Check out the merged PB-006 Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 2028771d15c8efe87b50d2b6795315221953055d
+          ref: 99e63a1d0c031b4c6d02e27fdc28b582a875bff2
           path: preceding-roles-collection
           persist-credentials: false
       - name: Build the merged PB-006 Wasm for populated role migration
@@ -444,14 +444,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: fd6d230df3a75f642de36ceb4d56fb594aa3215d
+          ref: f38a95efcc31eff2d2d92161d0b6e3b5672cb35e
           path: preceding-quest-core
           persist-credentials: false
       - name: Check out the merged PB-004 Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 4c883874854e64d942d85938533ed45b9bd725b2
+          ref: bdd8c665858030acd5840ac15a2b98a13538369e
           path: preceding-quest-collection
           persist-credentials: false
       - name: Build the merged PB-004 Wasm for populated quest migration
@@ -533,14 +533,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: c600a7cc3887508012a512c77d7fefc128cf791d
+          ref: 00e87fd12f793527c9d60fdcd4ec949025753f82
           path: preceding-recovery-core
           persist-credentials: false
       - name: Check out the merged PB-007 Package source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: a17e5ec7120de21fe9ccc75c3b8fcc998be35df8
+          ref: 52ccca86418e66aac2d3034071be070659ca7ac7
           path: preceding-recovery-collection
           persist-credentials: false
       - name: Build the merged PB-007 Wasm for populated recovery migration
@@ -622,14 +622,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: a880bd29b9a56f6fe685f858eb90bb748623dfa7
+          ref: ce713166d3f8632eb33dd4812beeacd66ec69e79
           path: preceding-orders-core
           persist-credentials: false
       - name: Check out merged PB-008 Package
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: a3d67002184d2ca427ffef8fd3e2504fe4d4ed1d
+          ref: 2947b47872a7a0e7d1916d315db73b84e55ad319
           path: preceding-orders-collection
           persist-credentials: false
       - name: Build merged PB-008 Wasm for populated Orders migration
@@ -790,14 +790,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: e025ab7696f557ff10a88a1bb33710e3066aedc3
+          ref: d5e826e868cd80ccf533ebb6653d4382381def8f
           path: preceding-transfer-core
           persist-credentials: false
       - name: Check out merged PB-009 Package
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 7858c7fdd6d0d4dd49b431419360e8ed22d69388
+          ref: 1bc5f262420bf31577e2aa05909f7bfd34338e88
           path: preceding-transfer-collection
           persist-credentials: false
       - name: Build merged PB-009 Wasm for populated Transfer migration
@@ -1179,7 +1179,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 50e2cd10870d2cfb4a36018bbbd559f9d07c2062
+          ref: a168abb9214b18fbba32185a6e36e3cce2ad59f3
           path: comparison-collection
           persist-credentials: false
       - name: Select the paired Core revision
