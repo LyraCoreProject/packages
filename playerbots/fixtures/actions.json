@@ -1,7 +1,7 @@
 {
   "fixture": "playerbots-actions-v1",
-  "baseline_core": "95e6ad8c61540f74471e3087897e8c3ef7e065d1",
-  "baseline_collection": "c32b2fb7aa405190728034b63ce6eb9a3c0dd6be",
+  "baseline_core": "8b10e9effec86673a6c67266588055bccdbbd801",
+  "baseline_collection": "79c52dc868d0b6140fac50932a496318ca897528",
   "reference": "b949b50bfcdd4fab937781bac2d7765e39330e4b",
   "content": {
     "revision": "playerbots-seeded-actions-v1",

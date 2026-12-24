@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: e134b135099a7d358a0f0fab58654c200602b9b1
+          ref: 888a88d2fa384ca9fd401fb96a443d3b4200f2d1
           path: baseline
           persist-credentials: false
       - name: Select the paired Core revision
@@ -51,32 +51,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: 12a6f146e86c3b9d8a1aaeb8099a37023ea205b2
+          ref: af5922cdd59d4ea12a479b429e4b72c36f4ca5de
           path: preceding-capacity-core
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
-          ref: 286e8404d3399b2849ae4a34a253f190e2fd7c05
+          ref: cb207883ef97cc4f44dbadc2547fa72a59c64674
           path: preceding-movement-core
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 859f296b942e714cc934db89e7d0be06fa049e18
+          ref: eb940b6c49d5d8fd4fdf057b95849b237bf76f24
           path: preceding-movement-collection
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/packages
-          ref: 9c8a28944314cc9baa1f8ea6ff5a76be266e6cf2
+          ref: f8f063225de21d871c09253ab10d646ad05ffdb8
           path: preceding-runner-collection
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LyraCoreProject/LyraCore
           # Core main before the three-argument client-command marker, which the baseline predates.
-          ref: 0cae690301552430d713a582b0036e7096c215d2
+          ref: 05b6b6d04666b1e324b9b6551d0dd8ea1d2d235d
           path: preceding-runner-core
           persist-credentials: false
       - name: Install pinned Rust and SpacetimeDB
