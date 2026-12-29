@@ -117,10 +117,15 @@ pub(super) fn retained(
                 }))
 }
 
-pub(super) fn stand_off(candidate: Candidate) -> f32 {
+fn stand_off(state: &PlayerbotsRunner, candidate: Candidate) -> f32 {
     match candidate.id.action {
         Action::Move(MoveTarget::RecoveryPosition(_) | MoveTarget::AreaTrigger(_)) => 0.25,
         Action::Move(MoveTarget::Home) => 2.0,
+        Action::Move(MoveTarget::Entity(_) | MoveTarget::GameObject(_))
+            if candidate.id.reason == Reason::Quest && state.range_retry().is_some() =>
+        {
+            0.25
+        }
         _ if candidate.id.reason == Reason::FightPosition => 25.0,
         _ => 3.0,
     }
@@ -341,7 +346,7 @@ fn advance(
             let more_path = lyracore_shared::movement_path::distance(
                 (spline.dx, spline.dy, spline.dz),
                 (destination.x, destination.y, destination.z),
-            ) > stand_off(foreground.candidate) + 0.05;
+            ) > stand_off(state, foreground.candidate) + 0.05;
             let renew_at =
                 (now.max(0) as u64).saturating_add(if more_path { RENEWAL_LEAD_MICROS } else { 0 });
             let destination_changed = (destination.x - movement.destination.x)
@@ -379,7 +384,7 @@ fn advance(
             me = current;
         }
     }
-    let stand_off = stand_off(foreground.candidate);
+    let stand_off = stand_off(state, foreground.candidate);
     if distance(ctx, &me, &destination) <= stand_off + 0.05 {
         // The next decision observes arrival and advances the objective's own progress clock.
         return true;

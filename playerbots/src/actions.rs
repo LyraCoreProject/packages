@@ -286,6 +286,7 @@ pub(super) fn use_gameobject(
     guid: u64,
     go_guid: u64,
     quest: u32,
+    open_chest: bool,
 ) -> Result<(), crate::actor::ActionRefusal> {
     interaction(
         ctx,
@@ -294,7 +295,19 @@ pub(super) fn use_gameobject(
         quest,
         ActionKind::UseGameObject,
         crate::actor::request_use_gameobject(ctx, guid, go_guid),
-    )
+    )?;
+    if open_chest {
+        // Request use starts the script. The sessionless Actor operation opens the loot.
+        interaction(
+            ctx,
+            guid,
+            go_guid,
+            quest,
+            ActionKind::OpenLoot,
+            crate::actor::use_gameobject(ctx, guid, go_guid).map_err(Into::into),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(

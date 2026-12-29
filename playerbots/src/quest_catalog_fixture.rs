@@ -2285,8 +2285,7 @@ pub fn playerbots_quest_fixture_use_gameobject(
     crate::package::require_operator(ctx)?;
     require_fixture(ctx)?;
     let guid = gameobject_guid(gameobject_entry);
-    super::actions::use_gameobject(ctx, character_guid, guid, DIRECT_GO_QUEST)
-        .map_err(String::from)?;
+    use_quest_object(ctx, character_guid, gameobject_entry).map_err(String::from)?;
     if take_loot {
         let slots: Vec<_> = ctx
             .db
@@ -2404,13 +2403,28 @@ pub fn playerbots_quest_fixture_try_use_gameobject(
 ) -> Result<(), String> {
     crate::package::require_operator(ctx)?;
     require_fixture(ctx)?;
-    let _ = super::actions::use_gameobject(
+    let _ = use_quest_object(ctx, character_guid, gameobject_entry);
+    Ok(())
+}
+
+fn use_quest_object(
+    ctx: &ReducerContext,
+    character_guid: u64,
+    entry: u32,
+) -> Result<(), crate::actor::ActionRefusal> {
+    let chest = ctx
+        .db
+        .game_gameobject_template()
+        .entry()
+        .find(entry)
+        .is_some_and(|template| template.type_id == crate::actor::go_type::CHEST);
+    super::actions::use_gameobject(
         ctx,
         character_guid,
-        gameobject_guid(gameobject_entry),
+        gameobject_guid(entry),
         DIRECT_GO_QUEST,
-    );
-    Ok(())
+        chest,
+    )
 }
 
 #[reducer]

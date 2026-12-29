@@ -10,7 +10,10 @@ use crate::tables::{game_corpse_loot, game_gameobject, game_world_entity};
 use spacetimedb::ReducerContext;
 
 const SEARCH_RADIUS_YD: f32 = 100.0;
-const INTERACTION_RANGE_YD: f32 = 9.0;
+// Core adds model radii to five yards. Packages cannot read those radii.
+const INTERACTION_RANGE_YD: f32 = 5.0;
+const QUEST_OBJECT_RANGE_YD: f32 = 5.55556;
+const RANGE_MARGIN_YD: f32 = 0.05;
 const RAW_ENTITY_LIMIT: usize = 96;
 const CORPSE_LIMIT: usize = 8;
 const CONTROL_TARGET_LIMIT: usize = 12;
@@ -28,33 +31,15 @@ pub(super) enum WaitReason {
     Controlled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum QuestPlan {
-    Accept {
-        quest: u32,
-        giver: u64,
-    },
-    TurnIn {
-        quest: u32,
-        giver: u64,
+    Interact {
+        action: Action,
+        approach: MoveTarget,
+        distance_sq: f32,
     },
     Attack {
-        quest: u32,
         target: u64,
-    },
-    LootCreature {
-        quest: u32,
-        corpse: u64,
-        slot: u8,
-    },
-    UseGameObject {
-        quest: u32,
-        gameobject: u64,
-    },
-    LootGameObject {
-        quest: u32,
-        gameobject: u64,
-        slot: u8,
     },
     Wait(WaitReason),
 }
@@ -62,15 +47,44 @@ pub(super) enum QuestPlan {
 impl QuestPlan {
     pub(super) fn target(self) -> Option<u64> {
         match self {
-            Self::Accept { giver, .. } | Self::TurnIn { giver, .. } => Some(giver),
-            Self::Attack { target, .. } => Some(target),
-            Self::LootCreature { corpse, .. } => Some(corpse),
-            Self::UseGameObject { gameobject, .. } | Self::LootGameObject { gameobject, .. } => {
-                Some(gameobject)
-            }
-            Self::Wait(_) => None,
+            Self::Attack { target } => Some(target),
+            Self::Interact {
+                approach: MoveTarget::Entity(guid) | MoveTarget::GameObject(guid),
+                ..
+            } => Some(guid),
+            _ => None,
         }
     }
+}
+
+fn interaction_node(
+    action: Action,
+    approach: MoveTarget,
+    distance_sq: f32,
+    objective: u64,
+    retry: Option<super::decision::CandidateId>,
+) -> ActionNode {
+    let mut interaction = node(action, objective);
+    let radius = interaction_range(action, approach, retry == Some(interaction.candidate.id));
+    if distance_sq > radius * radius {
+        interaction
+            .prerequisites
+            .push(node(Action::Move(approach), objective));
+    }
+    interaction
+}
+
+fn interaction_range(action: Action, approach: MoveTarget, retry: bool) -> f32 {
+    if retry {
+        return 1.0;
+    }
+    let radius = match (action, approach) {
+        (Action::AcceptQuest(_) | Action::TurnInQuest(_), MoveTarget::GameObject(_)) => {
+            QUEST_OBJECT_RANGE_YD
+        }
+        _ => INTERACTION_RANGE_YD,
+    };
+    radius - RANGE_MARGIN_YD
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,18 +113,6 @@ pub(super) enum LiveCreatureTarget {
     Controlled,
 }
 
-enum GameObjectWork {
-    Use(u64),
-    Loot { guid: u64, slot: u8 },
-}
-
-enum GameObjectSearch {
-    Found(GameObjectWork),
-    Missing,
-    Limit,
-    Respawn,
-}
-
 fn distance_sq(me: crate::actor::Position, x: f32, y: f32, z: f32) -> f32 {
     (me.x - x).powi(2) + (me.y - y).powi(2) + (me.z - z).powi(2)
 }
@@ -124,28 +126,54 @@ fn unit_distance_sq(
     crate::actor::position(ctx, unit).dist_sq(&me)
 }
 
-fn live_giver(
+fn giver_plan(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
     destination: &CatalogDestination,
-) -> bool {
+    quest: u32,
+    action: fn(QuestInteraction) -> Action,
+) -> QuestPlan {
+    let target = destination.guid;
+    let action = action(QuestInteraction { target, quest });
+    let here = (me.map_id, me.instance_id);
+    let missing = QuestPlan::Wait(WaitReason::MissingTarget);
     match destination.kind {
         CatalogEntityKind::Creature => {
-            crate::actor::live_entity(ctx, destination.guid).is_ok_and(|giver| {
-                !giver.dead
-                    && giver.entry == destination.entry
-                    && (giver.map_id, giver.instance_id) == (me.map_id, me.instance_id)
-            })
+            let Ok(giver) = crate::actor::live_entity(ctx, target) else {
+                return missing;
+            };
+            if giver.dead
+                || giver.entry != destination.entry
+                || (giver.map_id, giver.instance_id) != here
+            {
+                return missing;
+            }
+            QuestPlan::Interact {
+                action,
+                approach: MoveTarget::Entity(target),
+                distance_sq: unit_distance_sq(ctx, crate::actor::position(ctx, me), &giver),
+            }
         }
-        CatalogEntityKind::GameObject => ctx
-            .db
-            .game_gameobject()
-            .guid()
-            .find(destination.guid)
-            .is_some_and(|giver| {
-                giver.template_entry == destination.entry
-                    && (giver.map_id, giver.instance_id) == (me.map_id, me.instance_id)
-            }),
+        CatalogEntityKind::GameObject => {
+            let Some(giver) = ctx.db.game_gameobject().guid().find(target) else {
+                return missing;
+            };
+            if giver.template_entry != destination.entry
+                || (giver.map_id, giver.instance_id) != here
+            {
+                return missing;
+            }
+            QuestPlan::Interact {
+                action,
+                approach: MoveTarget::GameObject(target),
+                distance_sq: distance_sq(
+                    crate::actor::position(ctx, me),
+                    giver.x,
+                    giver.y,
+                    giver.z,
+                ),
+            }
+        }
     }
 }
 
@@ -385,12 +413,31 @@ fn wanted_loot_slot(ctx: &ReducerContext, source_guid: u64, item_entry: u32) -> 
     Search::Missing
 }
 
+fn loot_corpse(
+    ctx: &ReducerContext,
+    me: &crate::tables::WorldEntity,
+    corpse: &crate::tables::WorldEntity,
+    quest: u32,
+    slot: u8,
+) -> QuestPlan {
+    QuestPlan::Interact {
+        action: Action::LootCreature(QuestLoot {
+            quest,
+            target: corpse.guid,
+            slot,
+        }),
+        approach: MoveTarget::Entity(corpse.guid),
+        distance_sq: unit_distance_sq(ctx, crate::actor::position(ctx, me), corpse),
+    }
+}
+
 fn entitled_corpse(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
     source_entry: u32,
     item_entry: u32,
-) -> Search<(u64, u8)> {
+    quest: u32,
+) -> Search<QuestPlan> {
     let search = search_entities(
         ctx,
         me,
@@ -408,7 +455,9 @@ fn entitled_corpse(
             continue;
         }
         match wanted_loot_slot(ctx, corpse.guid, item_entry) {
-            Search::Found(slot) => return Search::Found((corpse.guid, slot)),
+            Search::Found(slot) => {
+                return Search::Found(loot_corpse(ctx, me, &corpse, quest, slot))
+            }
             Search::Limit => return Search::Limit,
             Search::Missing => {}
         }
@@ -436,11 +485,7 @@ fn preferred_creature_plan(
             return None;
         }
         return match wanted_loot_slot(ctx, preferred.guid, item) {
-            Search::Found(slot) => Some(QuestPlan::LootCreature {
-                quest,
-                corpse: preferred.guid,
-                slot,
-            }),
+            Search::Found(slot) => Some(loot_corpse(ctx, me, &preferred, quest, slot)),
             Search::Limit => Some(QuestPlan::Wait(WaitReason::ReadLimit)),
             Search::Missing => None,
         };
@@ -451,7 +496,6 @@ fn preferred_creature_plan(
     };
     match select_live_target(ctx, me, search, eligible_work, None, Some(preferred_guid)) {
         LiveCreatureTarget::Found(target) => Some(QuestPlan::Attack {
-            quest,
             target: target.guid,
         }),
         LiveCreatureTarget::ReadLimit => Some(QuestPlan::Wait(WaitReason::ReadLimit)),
@@ -494,8 +538,9 @@ fn gameobject_work(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
     entry: u32,
+    quest: u32,
     wanted_item: Option<u32>,
-) -> GameObjectSearch {
+) -> QuestPlan {
     let me_at = crate::actor::position(ctx, me);
     let (gx0, gx1, gy0, gy1) =
         lyracore_shared::spatial::covering_cell_box(me_at.x, me_at.y, SEARCH_RADIUS_YD);
@@ -528,13 +573,20 @@ fn gameobject_work(
     });
     let mut loot_inconclusive = false;
     for row in &matching {
+        let target = row.guid;
+        let interaction = |action| QuestPlan::Interact {
+            action,
+            approach: MoveTarget::GameObject(target),
+            distance_sq: distance_sq(me_at, row.x, row.y, row.z),
+        };
         if let Some(item_entry) = wanted_item {
-            match wanted_loot_slot(ctx, row.guid, item_entry) {
+            match wanted_loot_slot(ctx, target, item_entry) {
                 Search::Found(slot) => {
-                    return GameObjectSearch::Found(GameObjectWork::Loot {
-                        guid: row.guid,
+                    return interaction(Action::LootGameObject(QuestLoot {
+                        quest,
+                        target,
                         slot,
-                    });
+                    }));
                 }
                 Search::Limit => {
                     loot_inconclusive = true;
@@ -544,16 +596,16 @@ fn gameobject_work(
             }
         }
         if row.state == 0 {
-            return GameObjectSearch::Found(GameObjectWork::Use(row.guid));
+            return interaction(Action::UseGameObject(QuestInteraction { quest, target }));
         }
     }
-    if exhausted || loot_inconclusive {
-        GameObjectSearch::Limit
+    QuestPlan::Wait(if exhausted || loot_inconclusive {
+        WaitReason::ReadLimit
     } else if matching.is_empty() {
-        GameObjectSearch::Missing
+        WaitReason::MissingTarget
     } else {
-        GameObjectSearch::Respawn
-    }
+        WaitReason::Respawn
+    })
 }
 
 pub(super) fn plan(
@@ -565,27 +617,13 @@ pub(super) fn plan(
 ) -> QuestPlan {
     let quest = retained.quest_entry;
     let Some(held) = crate::actor::character_quest(ctx, me.guid, quest) else {
-        return if live_giver(ctx, me, &retained.destination) {
-            QuestPlan::Accept {
-                quest,
-                giver: retained.destination.guid,
-            }
-        } else {
-            QuestPlan::Wait(WaitReason::MissingTarget)
-        };
+        return giver_plan(ctx, me, &retained.destination, quest, Action::AcceptQuest);
     };
     if held.rewarded || held.failed {
         return QuestPlan::Wait(WaitReason::MissingTarget);
     }
     if crate::actor::quest_complete(ctx, &held) {
-        return if live_giver(ctx, me, &retained.actual_ender) {
-            QuestPlan::TurnIn {
-                quest,
-                giver: retained.actual_ender.guid,
-            }
-        } else {
-            QuestPlan::Wait(WaitReason::MissingTarget)
-        };
+        return giver_plan(ctx, me, &retained.actual_ender, quest, Action::TurnInQuest);
     }
     let Some(source) = retained.target.source.as_ref() else {
         return QuestPlan::Wait(WaitReason::MissingTarget);
@@ -599,7 +637,6 @@ pub(super) fn plan(
             }
             match live_creature_target(ctx, me, source.entry, &eligible_fight) {
                 LiveCreatureTarget::Found(target) => QuestPlan::Attack {
-                    quest,
                     target: target.guid,
                 },
                 LiveCreatureTarget::ReadLimit => QuestPlan::Wait(WaitReason::ReadLimit),
@@ -620,16 +657,11 @@ pub(super) fn plan(
             ) {
                 return plan;
             }
-            match entitled_corpse(ctx, me, source.entry, retained.target.target_entry) {
-                Search::Found((corpse, slot)) => QuestPlan::LootCreature {
-                    quest,
-                    corpse,
-                    slot,
-                },
+            match entitled_corpse(ctx, me, source.entry, retained.target.target_entry, quest) {
+                Search::Found(plan) => plan,
                 Search::Limit => {
                     match live_creature_target(ctx, me, source.entry, &eligible_fight) {
                         LiveCreatureTarget::Found(target) => QuestPlan::Attack {
-                            quest,
                             target: target.guid,
                         },
                         LiveCreatureTarget::ReadLimit
@@ -641,7 +673,6 @@ pub(super) fn plan(
                 Search::Missing => {
                     match live_creature_target(ctx, me, source.entry, &eligible_fight) {
                         LiveCreatureTarget::Found(target) => QuestPlan::Attack {
-                            quest,
                             target: target.guid,
                         },
                         LiveCreatureTarget::ReadLimit => QuestPlan::Wait(WaitReason::ReadLimit),
@@ -652,36 +683,14 @@ pub(super) fn plan(
                 }
             }
         }
-        ObjectiveExecutor::GameObjectLoot => {
-            match gameobject_work(ctx, me, source.entry, Some(retained.target.target_entry)) {
-                GameObjectSearch::Found(GameObjectWork::Loot { guid, slot }) => {
-                    QuestPlan::LootGameObject {
-                        quest,
-                        gameobject: guid,
-                        slot,
-                    }
-                }
-                GameObjectSearch::Found(GameObjectWork::Use(guid)) => QuestPlan::UseGameObject {
-                    quest,
-                    gameobject: guid,
-                },
-                GameObjectSearch::Limit => QuestPlan::Wait(WaitReason::ReadLimit),
-                GameObjectSearch::Missing => QuestPlan::Wait(WaitReason::MissingTarget),
-                GameObjectSearch::Respawn => QuestPlan::Wait(WaitReason::Respawn),
-            }
-        }
-        ObjectiveExecutor::SimpleGameObject => match gameobject_work(ctx, me, source.entry, None) {
-            GameObjectSearch::Found(GameObjectWork::Use(guid)) => QuestPlan::UseGameObject {
-                quest,
-                gameobject: guid,
-            },
-            GameObjectSearch::Found(GameObjectWork::Loot { .. }) => {
-                unreachable!("simple GameObject search does not inspect loot")
-            }
-            GameObjectSearch::Limit => QuestPlan::Wait(WaitReason::ReadLimit),
-            GameObjectSearch::Missing => QuestPlan::Wait(WaitReason::MissingTarget),
-            GameObjectSearch::Respawn => QuestPlan::Wait(WaitReason::Respawn),
-        },
+        ObjectiveExecutor::GameObjectLoot => gameobject_work(
+            ctx,
+            me,
+            source.entry,
+            quest,
+            Some(retained.target.target_entry),
+        ),
+        ObjectiveExecutor::SimpleGameObject => gameobject_work(ctx, me, source.entry, quest, None),
         ObjectiveExecutor::Talk | ObjectiveExecutor::ProvidedItem => {
             QuestPlan::Wait(WaitReason::MissingTarget)
         }
@@ -703,12 +712,13 @@ pub(super) fn strategy(
     rotation: &mut super::class_behavior::Rotation<'_>,
     me: &crate::tables::WorldEntity,
     plan: QuestPlan,
-    objective: u64,
+    state: &super::runner::PlayerbotsRunner,
     away: bool,
     travel: ActionNode,
 ) -> Result<ActionNode, super::companion::RoleReadError> {
+    let objective = state.objective_sequence;
     let mut selected = match plan {
-        QuestPlan::Attack { target, .. } => super::class_behavior::combat(
+        QuestPlan::Attack { target } => super::class_behavior::combat(
             ctx,
             rotation,
             me,
@@ -722,50 +732,16 @@ pub(super) fn strategy(
             Reason::Quest,
             110,
         )?,
-        QuestPlan::Accept { quest, giver } => node(
-            Action::AcceptQuest(QuestInteraction {
-                quest,
-                target: giver,
-            }),
+        QuestPlan::Interact {
+            action,
+            approach,
+            distance_sq,
+        } => interaction_node(
+            action,
+            approach,
+            distance_sq,
             objective,
-        ),
-        QuestPlan::TurnIn { quest, giver } => node(
-            Action::TurnInQuest(QuestInteraction {
-                quest,
-                target: giver,
-            }),
-            objective,
-        ),
-        QuestPlan::LootCreature {
-            quest,
-            corpse,
-            slot,
-        } => node(
-            Action::LootCreature(QuestLoot {
-                quest,
-                target: corpse,
-                slot,
-            }),
-            objective,
-        ),
-        QuestPlan::UseGameObject { quest, gameobject } => node(
-            Action::UseGameObject(QuestInteraction {
-                quest,
-                target: gameobject,
-            }),
-            objective,
-        ),
-        QuestPlan::LootGameObject {
-            quest,
-            gameobject,
-            slot,
-        } => node(
-            Action::LootGameObject(QuestLoot {
-                quest,
-                target: gameobject,
-                slot,
-            }),
-            objective,
+            state.range_retry(),
         ),
         QuestPlan::Wait(WaitReason::Controlled) => {
             let mut hold = ActionNode::ready(Action::Hold, Reason::CrowdControl, 750);
@@ -774,58 +750,6 @@ pub(super) fn strategy(
         }
         QuestPlan::Wait(_) => node(Action::Hold, objective),
     };
-    let me_at = crate::actor::position(ctx, me);
-    let in_interaction_range = match plan {
-        QuestPlan::Attack { .. } | QuestPlan::Wait(_) => true,
-        QuestPlan::Accept { giver, .. } | QuestPlan::TurnIn { giver, .. } => {
-            if let Ok(target) = crate::actor::live_entity(ctx, giver) {
-                unit_distance_sq(ctx, me_at, &target) <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
-            } else if let Some(target) = ctx.db.game_gameobject().guid().find(giver) {
-                distance_sq(me_at, target.x, target.y, target.z)
-                    <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
-            } else {
-                false
-            }
-        }
-        QuestPlan::LootCreature { corpse, .. } => ctx
-            .db
-            .game_world_entity()
-            .guid()
-            .find(corpse)
-            .is_some_and(|target| {
-                unit_distance_sq(ctx, me_at, &target) <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
-            }),
-        QuestPlan::UseGameObject { gameobject, .. }
-        | QuestPlan::LootGameObject { gameobject, .. } => ctx
-            .db
-            .game_gameobject()
-            .guid()
-            .find(gameobject)
-            .is_some_and(|target| {
-                distance_sq(me_at, target.x, target.y, target.z)
-                    <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
-            }),
-    };
-    if !in_interaction_range {
-        let approach = match plan {
-            QuestPlan::Accept { giver, .. } | QuestPlan::TurnIn { giver, .. } => {
-                if crate::actor::live_entity(ctx, giver).is_ok() {
-                    MoveTarget::Entity(giver)
-                } else {
-                    MoveTarget::GameObject(giver)
-                }
-            }
-            QuestPlan::LootCreature { corpse, .. } => MoveTarget::Entity(corpse),
-            QuestPlan::UseGameObject { gameobject, .. }
-            | QuestPlan::LootGameObject { gameobject, .. } => MoveTarget::GameObject(gameobject),
-            QuestPlan::Attack { .. } | QuestPlan::Wait(_) => {
-                unreachable!("attack and wait plans do not need an interaction approach")
-            }
-        };
-        selected
-            .prerequisites
-            .insert(0, node(Action::Move(approach), objective));
-    }
     if away
         && matches!(
             plan,
@@ -839,7 +763,12 @@ pub(super) fn strategy(
     Ok(selected)
 }
 
-pub(super) fn execute(ctx: &ReducerContext, actor: u64, action: Action) -> StepResult {
+pub(super) fn execute(
+    ctx: &ReducerContext,
+    actor: u64,
+    action: Action,
+    retained: Option<&PlayerbotsQuestObjective>,
+) -> StepResult {
     let result = match action {
         Action::AcceptQuest(interaction) => {
             super::actions::accept_quest(ctx, actor, interaction.target, interaction.quest)
@@ -853,7 +782,11 @@ pub(super) fn execute(ctx: &ReducerContext, actor: u64, action: Action) -> StepR
             })
         }
         Action::UseGameObject(interaction) => {
-            super::actions::use_gameobject(ctx, actor, interaction.target, interaction.quest)
+            let chest = retained.is_some_and(|objective| {
+                objective.quest_entry == interaction.quest
+                    && objective.target.executor == ObjectiveExecutor::GameObjectLoot
+            });
+            super::actions::use_gameobject(ctx, actor, interaction.target, interaction.quest, chest)
         }
         Action::LootGameObject(loot) => {
             super::actions::take_loot(ctx, actor, loot.target, loot.slot, loot.quest)
@@ -950,4 +883,47 @@ pub(super) fn safe_position(
         .as_ref()
         .filter(|safe| (safe.map_id, safe.instance_id) == (me.map_id, me.instance_id))
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quest_interaction_approaches_before_the_request_and_closes_in_after_a_refusal() {
+        let step = QuestInteraction {
+            quest: 12,
+            target: 42,
+        };
+        let giver = Action::AcceptQuest(step);
+        let use_object = Action::UseGameObject(step);
+        for (action, approach) in [
+            (giver, MoveTarget::Entity(42)),
+            (use_object, MoveTarget::GameObject(42)),
+        ] {
+            let far = interaction_node(action, approach, 5.2_f32.powi(2), 7, None);
+            assert_eq!(
+                far.prerequisites[0].candidate.id.action,
+                Action::Move(approach)
+            );
+            let near = interaction_node(action, approach, 4.0_f32.powi(2), 7, None);
+            assert!(near.prerequisites.is_empty());
+            let retry = Some(near.candidate.id);
+            assert_eq!(
+                interaction_node(action, approach, 16.0, 7, retry)
+                    .prerequisites
+                    .len(),
+                1
+            );
+            assert!(interaction_node(action, approach, 0.25, 7, retry)
+                .prerequisites
+                .is_empty());
+            assert!(interaction_node(action, approach, 16.0, 8, retry)
+                .prerequisites
+                .is_empty());
+        }
+        let quest_object =
+            interaction_node(giver, MoveTarget::GameObject(42), 5.2_f32.powi(2), 7, None);
+        assert!(quest_object.prerequisites.is_empty());
+    }
 }
