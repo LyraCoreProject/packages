@@ -890,31 +890,20 @@ fn assert_inventory_fault_complete(complete: &serde_json::Value) {
             && released_at < resumed_at
     );
 
-    assert_eq!(
-        structured_number(fault["item_count_before_fill"].as_str().unwrap(), "some"),
-        0,
-        "{complete}"
-    );
-    assert_eq!(
-        structured_number(fault["item_count_at_refusal"].as_str().unwrap(), "some"),
-        0,
-        "{complete}"
-    );
-    assert!(
-        structured_number(fault["resumed_item_count"].as_str().unwrap(), "some") > 0,
-        "{complete}"
-    );
-    let credit = structured_number(fault["credit_before_fill"].as_str().unwrap(), "some");
-    assert_eq!(
-        structured_number(fault["credit_at_refusal"].as_str().unwrap(), "some"),
-        credit,
-        "{complete}"
-    );
-    assert_eq!(
-        structured_number(fault["resumed_credit"].as_str().unwrap(), "some"),
-        credit,
-        "{complete}"
-    );
+    for (field, expected) in [
+        ("item_count_before_fill", 0),
+        ("credit_before_fill", 0),
+        ("item_count_at_refusal", 0),
+        ("credit_at_refusal", 0),
+        ("resumed_item_count", 8),
+        ("resumed_credit", 8),
+    ] {
+        assert_eq!(
+            structured_number(fault[field].as_str().unwrap(), "some"),
+            expected,
+            "{field}: {complete}"
+        );
+    }
     let available_identity = structured_number(
         fault["objective_identity_before_fill"].as_str().unwrap(),
         "some",
