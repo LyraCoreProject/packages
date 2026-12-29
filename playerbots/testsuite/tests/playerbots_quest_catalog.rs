@@ -13,29 +13,13 @@ const GAMEOBJECT_55: &str = "17370383762768003127";
 const GAMEOBJECT_56: &str = "17370383762768003128";
 const GAMEOBJECT_161557: &str = "17370383762768164629";
 
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1, "unexpected init Import Catalogue");
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-
-    // This disposable Standalone removes only its verified synthetic init stamp. Any later import
-    // remains visible to the Package Gate and must make the quest fixture refuse.
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-    assert!(node.query_rows("SELECT * FROM game_import_meta").is_empty());
-}
-
 fn unstaged_fixture(name: &str) -> (Standalone, Vec<BTreeMap<String, String>>) {
     let mut node = Standalone::start(name);
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     for (class, role) in [("1", "0"), ("5", "1"), ("8", "2")] {
         node.assert_call(
             "playerbots_spawn_class_role",
@@ -855,6 +839,7 @@ fn playerbots_quest_retries_after_deferral_without_replacing_its_purpose() {
     let bot = bot_for_class(&bots, "1");
     node.assert_call("playerbots_quest_fixture_admit_accept", &[bot, "7"]);
     node.assert_call("playerbots_fixture_runner_stage", &[bot, "false"]);
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[bot]);
     let active = support::poll_until(support::POLL_TIMEOUT, || {
         node.assert_call("playerbots_fixture_runner_pass_once", &[bot]);
@@ -1057,6 +1042,8 @@ fn selected_quest_giver_objective(name: &str) -> (Standalone, String) {
     let bot = bot_for_class(&bots, "1");
     node.assert_call("playerbots_quest_fixture_admit_accept", &[bot, "7"]);
     node.assert_call("playerbots_fixture_runner_stage", &[bot, "false"]);
+    // A melee hit would reset the exhausted recovery attempt.
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[bot]);
     node.assert_call("playerbots_fixture_position", &[CREATURE_823, "1240"]);
     assert!(support::poll_until(support::POLL_TIMEOUT, || {
@@ -1260,6 +1247,11 @@ fn playerbots_missing_quest_target_retry_keeps_a_queued_return_home() {
 fn playerbots_missing_quest_target_retry_reconsiders_an_expired_home_objective() {
     let (node, bot) = returning_home_after_missing_quest_target("playerbots-quest-expired-home");
     node.clear_schedule("game_creature_move_schedule");
+    // The live position still advances along the spline after scheduled ticks stop.
+    node.assert_sql(&format!(
+        "UPDATE game_creature_spline SET start_micros = {} WHERE guid = {bot}",
+        i64::MAX
+    ));
     node.assert_call("playerbots_fixture_runner_pass_once", &[&bot]);
     retry_quest_during_return_home(&node, &bot);
     node.assert_call("playerbots_fixture_runner_expire_objective", &[&bot]);
@@ -1407,7 +1399,12 @@ fn playerbots_held_unsupported_quest_selects_supported_work_without_reaccepting(
             ))[0]["quest_entry"],
             "3905"
         );
-        let held_before = quest(&node, bot, 3905);
+        let mut expected_held = quest(&node, bot, 3905);
+        assert_eq!(expected_held["counts"], "1");
+        // Banking preserves delivery credit. Destroying the item removes it.
+        if banked == "false" {
+            expected_held.insert("counts".into(), "0".into());
+        }
         node.assert_call(
             "playerbots_quest_fixture_lose_provided_item",
             &[bot, banked],
@@ -1415,7 +1412,7 @@ fn playerbots_held_unsupported_quest_selects_supported_work_without_reaccepting(
         node.assert_call("playerbots_fixture_runner_select_cohort", &[bot]);
         node.assert_call("playerbots_fixture_runner_pass_once", &[bot]);
         record(&node, &format!("provided-item-loss-class-{class}"));
-        assert_eq!(quest(&node, bot, 3905), held_before);
+        assert_eq!(quest(&node, bot, 3905), expected_held);
         let admission = node.query_rows(&format!(
             "SELECT selected_quest, state, missing_capability, detail, observed_micros, wait_until_micros FROM pkg_playerbots_quest_admission WHERE character_guid = {bot}"
         ));
@@ -1610,7 +1607,7 @@ fn playerbots_quest_catalog_upgrades_populated_pb002_runner_state() {
         .map(support::upgraded_pending_cast)
         .collect();
     assert_eq!(preceding_cast.len(), 1);
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded = node.query_rows(&format!(
         "SELECT * FROM pkg_playerbots_runner WHERE character_guid = {bot}"
     ));
@@ -1620,8 +1617,8 @@ fn playerbots_quest_catalog_upgrades_populated_pb002_runner_state() {
     std::fs::write(
         path,
         serde_json::to_vec_pretty(&serde_json::json!({
-            "preceding_core": "e6a755db0a150bbf73ad97b972fe829f20f6816c",
-            "preceding_collection": "155c9e401afb06d5731acedf8fc35a81dbe4aaa6",
+            "preceding_core": "e6bd8e0b8a7c0c4ffd1c44c1531c36dbc6f6894d",
+            "preceding_collection": "08851bb7a160b0a7e593618d5ae7df154b612dca",
             "local_shared_reference_sha256": "9a041750c7e67f61b0d015504c7f40187c167254a377559f22a474e477297c32",
             "preceding_wasm_bytes": old_wasm.len(),
             "preceding_wasm_blake3": blake3::hash(&old_wasm).to_hex().to_string(),

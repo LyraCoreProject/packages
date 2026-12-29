@@ -150,6 +150,7 @@ fn current_fixture(name: &str, count: &str) -> (Standalone, Vec<String>) {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &[count, "1200", "1200", "50"]);
     node.clear_schedule("game_creature_move_schedule");
     let mut bots = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot");

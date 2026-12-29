@@ -8,7 +8,7 @@ use support::{poll_until, Standalone, POLL_TIMEOUT};
 
 const HEAL: &str = "5090100";
 const CHANNEL_HEAL: &str = "5090104";
-const LEGACY_COMPARISON_PACKAGE: &str = "50e2cd10870d2cfb4a36018bbbd559f9d07c2062";
+const LEGACY_COMPARISON_PACKAGE: &str = "a168abb9214b18fbba32185a6e36e3cce2ad59f3";
 const LEGACY_GOALS_BLOB: &str = "e72a7f97552d01edfa101d45e1b24b39196ca405";
 fn record_inputs(node: &Standalone) {
     let core = support::core_root();
@@ -79,16 +79,17 @@ fn spline(node: &Standalone, guid: &str) -> Option<BTreeMap<String, String>> {
     .next()
 }
 
-fn fixture(name: &str) -> (Standalone, Vec<String>) {
+fn fixture(name: &str) -> (Standalone, Vec<String>, support::LiveEvents) {
     fixture_role(name, "1")
 }
 
-fn fixture_role(name: &str, role: &str) -> (Standalone, Vec<String>) {
+fn fixture_role(name: &str, role: &str) -> (Standalone, Vec<String>, support::LiveEvents) {
     let mut node = Standalone::start(name);
     node.publish_module();
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn_role", &["3", "1200", "1200", "50", role]);
     node.assert_call("playerbots_fixture_prepare", &[]);
     let bots: Vec<_> = node
@@ -100,19 +101,22 @@ fn fixture_role(name: &str, role: &str) -> (Standalone, Vec<String>) {
         "playerbots_fixture_companion_stage",
         &[&bots[0], &bots[1], &bots[2]],
     );
-    (node, bots)
+    let casts =
+        support::LiveEvents::subscribe(&node, "game_spell_cast_event_live", "caster_guid > 0");
+    (node, bots, casts)
 }
 
 /// Stage the three-member companion party, then widen it to a ten-member Raid. The leader holds
 /// Subgroup 0, the priest Subgroup 1 and the ally Subgroup 2, and no Subgroup passes five members.
 /// The seven fillers stand in for humans.
-fn raid_fixture(name: &str) -> (Standalone, Vec<String>) {
+fn raid_fixture(name: &str) -> (Standalone, Vec<String>, support::LiveEvents) {
     const RAID_SUBGROUPS: [u8; 10] = [0, 1, 2, 0, 0, 0, 0, 1, 1, 2];
     let mut node = Standalone::start(name);
     node.publish_module();
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn_role", &["10", "1200", "1200", "50", "1"]);
     node.assert_call("playerbots_fixture_prepare", &[]);
     let bots: Vec<_> = node
@@ -142,7 +146,9 @@ fn raid_fixture(name: &str) -> (Standalone, Vec<String>) {
             &format!(r#"{{"guid":{leader},"ownership":null}}"#),
         ],
     );
-    (node, bots)
+    let casts =
+        support::LiveEvents::subscribe(&node, "game_spell_cast_event_live", "caster_guid > 0");
+    (node, bots, casts)
 }
 
 /// Every explanation field that records a refused party read stays clear of it.
@@ -177,6 +183,7 @@ fn pass_once(node: &Standalone, guid: &str) {
 /// caller captures the applied-count baseline while the selected Runner is parked, before the heal.
 fn resume_follow_after_provisioning(
     node: &Standalone,
+    casts: &support::LiveEvents,
     guid: &str,
     objective_sequence: &str,
     starting_applied_count: usize,
@@ -200,7 +207,7 @@ fn resume_follow_after_provisioning(
             .clone();
         saw_provisioning |=
             provisioning_history.matches("(applied =").count() > starting_applied_count;
-        evidence(node, &format!("{case}-pass-{pass}"));
+        evidence(node, casts, &format!("{case}-pass-{pass}"));
         assert_eq!(state["objective_sequence"], objective_sequence);
         assert!(state["objective"].contains("companion"), "{state:?}");
         assert_eq!(
@@ -230,7 +237,7 @@ fn resume_follow_after_provisioning(
     panic!("Follow did not resume within {PASS_LIMIT} Provisioning Profile passes")
 }
 
-fn evidence(node: &Standalone, case: &str) {
+fn evidence(node: &Standalone, casts: &support::LiveEvents, case: &str) {
     let path = support::log_dir().join(format!("{}-{case}.json", node.shard_name()));
     let record = serde_json::json!({
         "case": case,
@@ -242,7 +249,7 @@ fn evidence(node: &Standalone, case: &str) {
         "party": node.query_rows("SELECT * FROM game_group_member"),
         "splines": node.query_rows("SELECT * FROM game_creature_spline"),
         "pending_casts": node.query_rows("SELECT * FROM game_pending_cast"),
-        "cast_events": node.query_rows("SELECT * FROM game_spell_cast_event"),
+        "cast_events": casts.rows(node),
         "melee": node.query_rows("SELECT * FROM game_melee_attack"),
     });
     std::fs::write(path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
@@ -489,7 +496,7 @@ fn record_policy_comparison(node: &Standalone, priest: &str, leader: &str, ally:
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_priest_follows_a_moving_human_leader_without_pulling() {
-    let (node, bots) = fixture("playerbots-companion-follow");
+    let (node, bots, casts) = fixture("playerbots-companion-follow");
     let (priest, leader) = (&bots[0], &bots[1]);
     select(&node, priest, "frozen");
     select(&node, priest, "cohort");
@@ -520,13 +527,13 @@ fn playerbots_priest_follows_a_moving_human_leader_without_pulling() {
             "SELECT * FROM game_melee_attack WHERE attacker_guid = {priest}"
         ))
         .is_empty());
-    evidence(&node, "follow");
+    evidence(&node, &casts, "follow");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_missing_group_parent_holds_the_companion_objective() {
-    let (node, bots) = fixture("playerbots-companion-party-unavailable");
+    let (node, bots, casts) = fixture("playerbots-companion-party-unavailable");
     let priest = &bots[0];
     select(&node, priest, "cohort");
     due(&node, priest);
@@ -535,7 +542,7 @@ fn playerbots_missing_group_parent_holds_the_companion_objective() {
     node.assert_call("playerbots_fixture_companion_remove_group", &[]);
     due(&node, priest);
     let held = runner(&node, priest);
-    evidence(&node, "party-unavailable-hold");
+    evidence(&node, &casts, "party-unavailable-hold");
     assert_eq!(held["objective_sequence"], before["objective_sequence"]);
     assert_eq!(held["objective"], before["objective"]);
     assert!(held["chosen"].contains("partyUnavailable"), "{held:?}");
@@ -547,7 +554,7 @@ fn playerbots_missing_group_parent_holds_the_companion_objective() {
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_follow() {
-    let (node, bots) = fixture("playerbots-companion-heal");
+    let (node, bots, casts) = fixture("playerbots-companion-heal");
     let (priest, leader, ally) = (&bots[0], &bots[1], &bots[2]);
     select(&node, priest, "recordOnly");
     node.assert_call("playerbots_fixture_companion_health", &[ally, "25"]);
@@ -568,7 +575,7 @@ fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_f
         "SELECT scheduled_id, target_guid FROM game_pending_cast WHERE caster_guid = {priest}"
     ))[0]
         .clone();
-    evidence(&node, "heal-started");
+    evidence(&node, &casts, "heal-started");
     assert_eq!(pending["target_guid"], *ally);
     let state = runner(&node, priest);
     let objective = state["objective_sequence"].clone();
@@ -585,7 +592,7 @@ fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_f
         ))[0]["scheduled_id"],
         pending["scheduled_id"]
     );
-    evidence(&node, "heal-retained-before-completion");
+    evidence(&node, &casts, "heal-retained-before-completion");
     let cast_completed = poll_until(POLL_TIMEOUT, || {
         let completed = runner(&node, priest);
         completed["cast_progress"].contains(&format!(
@@ -611,14 +618,14 @@ fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_f
     ))[0]["health"]
         .parse::<u32>()
         .unwrap();
-    evidence(&node, "heal-completed");
+    evidence(&node, &casts, "heal-completed");
     assert!(cast_completed);
     assert!(ally_after > ally_before);
     node.assert_call("playerbots_fixture_companion_health", &[ally, "100"]);
     let satisfied = node.query_rows(&format!(
         "SELECT health, max_health FROM game_world_entity WHERE guid = {ally}"
     ));
-    evidence(&node, "heal-satisfied-before-follow");
+    evidence(&node, &casts, "heal-satisfied-before-follow");
     assert_eq!(satisfied[0]["health"], satisfied[0]["max_health"]);
     due(&node, priest);
     let followed = poll_until(POLL_TIMEOUT, || {
@@ -628,7 +635,7 @@ fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_f
     let completed = node.query_rows(&format!(
         "SELECT cast_id, outcome FROM pkg_playerbots_action WHERE character_guid = {priest} AND spell_id = {HEAL}"
     ));
-    evidence(&node, "heal-resume");
+    evidence(&node, &casts, "heal-resume");
     assert!(followed);
     assert_eq!(completed.len(), 1, "{completed:?}");
     assert_eq!(completed[0]["cast_id"], pending["scheduled_id"]);
@@ -643,7 +650,7 @@ fn playerbots_priest_retains_one_ally_cast_while_the_leader_moves_then_resumes_f
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_priest_in_a_ten_member_raid_heals_across_subgroups_then_follows_the_leader() {
-    let (node, bots) = raid_fixture("playerbots-companion-raid");
+    let (node, bots, casts) = raid_fixture("playerbots-companion-raid");
     let (priest, leader, ally) = (&bots[0], &bots[1], &bots[2]);
     let slots: BTreeMap<_, _> = node
         .query_rows("SELECT character_guid, raid_slot FROM game_group_member")
@@ -667,7 +674,7 @@ fn playerbots_priest_in_a_ten_member_raid_heals_across_subgroups_then_follows_th
         "SELECT scheduled_id, target_guid FROM game_pending_cast WHERE caster_guid = {priest}"
     ))[0]
         .clone();
-    evidence(&node, "raid-heal-started");
+    evidence(&node, &casts, "raid-heal-started");
     assert_eq!(pending["target_guid"], *ally);
     assert!(runner(&node, priest)["chosen"].contains("heal"));
     assert_party_readable(&node, priest);
@@ -685,7 +692,7 @@ fn playerbots_priest_in_a_ten_member_raid_heals_across_subgroups_then_follows_th
             ))
             .is_empty()
     });
-    evidence(&node, "raid-heal-completed");
+    evidence(&node, &casts, "raid-heal-completed");
     assert!(cast_resolved);
     assert!(health(&node, ally) > ally_before);
     node.assert_call("playerbots_fixture_companion_health", &[ally, "100"]);
@@ -693,7 +700,7 @@ fn playerbots_priest_in_a_ten_member_raid_heals_across_subgroups_then_follows_th
     let followed = poll_until(POLL_TIMEOUT, || {
         runner(&node, priest)["chosen"].contains("follow")
     });
-    evidence(&node, "raid-follow");
+    evidence(&node, &casts, "raid-follow");
     assert!(followed);
     let state = runner(&node, priest);
     assert!(
@@ -706,7 +713,7 @@ fn playerbots_priest_in_a_ten_member_raid_heals_across_subgroups_then_follows_th
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_low_health_at_the_reached_leader_uses_recovery_instead_of_holding() {
-    let (node, bots) = fixture("playerbots-companion-safe-recovery");
+    let (node, bots, casts) = fixture("playerbots-companion-safe-recovery");
     let (priest, leader) = (&bots[0], &bots[1]);
     node.assert_call(
         "playerbots_fixture_companion_move",
@@ -744,13 +751,13 @@ fn playerbots_low_health_at_the_reached_leader_uses_recovery_instead_of_holding(
         .parse::<u32>()
         .unwrap();
     assert!(after > before);
-    evidence(&node, "safe-recovery");
+    evidence(&node, &casts, "safe-recovery");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_non_healer_companion_retains_self_recovery() {
-    let (node, bots) = fixture_role("playerbots-companion-non-healer-recovery", "2");
+    let (node, bots, casts) = fixture_role("playerbots-companion-non-healer-recovery", "2");
     let (companion, leader) = (&bots[0], &bots[1]);
     node.assert_call(
         "playerbots_fixture_companion_move",
@@ -767,13 +774,13 @@ fn playerbots_non_healer_companion_retains_self_recovery() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["spell_id"], HEAL);
     assert_eq!(pending[0]["target_guid"], *companion);
-    evidence(&node, "non-healer-recovery");
+    evidence(&node, &casts, "non-healer-recovery");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_casting_position_retains_one_injured_ally_across_movement_legs() {
-    let (node, bots) = fixture("playerbots-companion-target-retention");
+    let (node, bots, casts) = fixture("playerbots-companion-target-retention");
     // Keep a real cooldown active after the five-second fixture cast finishes.
     node.assert_sql(&format!(
         "UPDATE game_spell SET gcd_ms = 10000 WHERE spell_id = {HEAL}"
@@ -847,7 +854,7 @@ fn playerbots_casting_position_retains_one_injured_ally_across_movement_legs() {
             "SELECT scheduled_id FROM game_pending_cast WHERE caster_guid = {priest}"
         ))
         .is_empty()));
-    evidence(&node, "target-retention-cast-complete");
+    evidence(&node, &casts, "target-retention-cast-complete");
     let completed_cast = runner(&node, priest)["cast_progress"].clone();
 
     node.assert_call("playerbots_fixture_companion_health", &[ally, "100"]);
@@ -855,7 +862,7 @@ fn playerbots_casting_position_retains_one_injured_ally_across_movement_legs() {
     let cooldown = node.query_rows(&format!(
         "SELECT outcome FROM pkg_playerbots_action WHERE character_guid = {priest}"
     ));
-    evidence(&node, "target-retention-gcd");
+    evidence(&node, &casts, "target-retention-gcd");
     assert!(
         cooldown
             .iter()
@@ -864,7 +871,7 @@ fn playerbots_casting_position_retains_one_injured_ally_across_movement_legs() {
     );
     pass_once(&node, priest);
     let replaced = runner(&node, priest);
-    evidence(&node, "target-retention");
+    evidence(&node, &casts, "target-retention");
     assert!(node
         .query_rows(&format!(
             "SELECT scheduled_id FROM game_pending_cast WHERE caster_guid = {priest}"
@@ -882,14 +889,14 @@ fn playerbots_casting_position_retains_one_injured_ally_across_movement_legs() {
             && (state["chosen"].contains("reason = (heal")
                 || state["chosen"].contains("reason = (castingPosition"))
     });
-    evidence(&node, "target-retention-resumed");
+    evidence(&node, &casts, "target-retention-resumed");
     assert!(resumed);
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_unsupported_channel_does_not_hide_a_supported_learned_heal() {
-    let (node, bots) = fixture("playerbots-companion-mixed-heals");
+    let (node, bots, casts) = fixture("playerbots-companion-mixed-heals");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("playerbots_fixture_companion_mixed_heals", &[priest]);
     let bot = &node.query_rows(&format!(
@@ -915,13 +922,13 @@ fn playerbots_unsupported_channel_does_not_hide_a_supported_learned_heal() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["spell_id"], HEAL);
     assert_eq!(pending[0]["target_guid"], *ally);
-    evidence(&node, "mixed-heal-capabilities");
+    evidence(&node, &casts, "mixed-heal-capabilities");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_poor_range_selects_the_injured_allys_casting_position() {
-    let (node, bots) = fixture("playerbots-companion-range");
+    let (node, bots, casts) = fixture("playerbots-companion-range");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("playerbots_fixture_companion_move", &[ally, "1400", "1200"]);
     node.assert_call("playerbots_fixture_companion_health", &[ally, "25"]);
@@ -930,13 +937,13 @@ fn playerbots_poor_range_selects_the_injured_allys_casting_position() {
     let state = runner(&node, priest);
     assert!(state["chosen"].contains("castingPosition"), "{state:?}");
     assert!(state["chosen"].contains(ally));
-    evidence(&node, "range-prerequisite");
+    evidence(&node, &casts, "range-prerequisite");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_targeted_los_gate_matches_client_and_bot_casts() {
-    let (node, bots) = fixture("playerbots-companion-los-parity");
+    let (node, bots, casts) = fixture("playerbots-companion-los-parity");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_fixture_companion_wall", &[priest, ally]);
@@ -958,13 +965,13 @@ fn playerbots_targeted_los_gate_matches_client_and_bot_casts() {
         String::from_utf8_lossy(&client.stderr)
     );
     assert!(client_text.contains("line of sight"), "{client_text}");
-    evidence(&node, "los-client-bot-parity");
+    evidence(&node, &casts, "los-client-bot-parity");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_unlearned_actor_heal_refuses_without_cast_power_or_cooldown_state() {
-    let (node, bots) = fixture("playerbots-companion-unlearned");
+    let (node, bots, casts) = fixture("playerbots-companion-unlearned");
     let (priest, ally) = (&bots[0], &bots[2]);
     let power = node.query_rows(&format!(
         "SELECT power FROM game_world_entity WHERE guid = {priest}"
@@ -997,13 +1004,13 @@ fn playerbots_unlearned_actor_heal_refuses_without_cast_power_or_cooldown_state(
         ))[0]["power"],
         power
     );
-    evidence(&node, "unlearned-atomic-refusal");
+    evidence(&node, &casts, "unlearned-atomic-refusal");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_explicit_self_target_bypasses_targeted_los_and_completes() {
-    let (node, bots) = fixture("playerbots-companion-self-cast");
+    let (node, bots, casts) = fixture("playerbots-companion-self-cast");
     let priest = &bots[0];
     node.assert_call("playerbots_fixture_companion_health", &[priest, "25"]);
     let before = health(&node, priest);
@@ -1017,13 +1024,13 @@ fn playerbots_explicit_self_target_bypasses_targeted_los_and_completes() {
         ))
         .is_empty()));
     assert!(health(&node, priest) > before);
-    evidence(&node, "self-target-complete");
+    evidence(&node, &casts, "self-target-complete");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_untargeted_actor_cast_keeps_its_supported_lifecycle() {
-    let (node, bots) = fixture("playerbots-companion-untargeted-cast");
+    let (node, bots, casts) = fixture("playerbots-companion-untargeted-cast");
     let priest = &bots[0];
     node.assert_call("playerbots_fixture_companion_client_cast", &[priest, "0"]);
     let pending = node.query_rows(&format!(
@@ -1031,13 +1038,13 @@ fn playerbots_untargeted_actor_cast_keeps_its_supported_lifecycle() {
     ));
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["target_guid"], "0");
-    evidence(&node, "untargeted-started");
+    evidence(&node, &casts, "untargeted-started");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_triggered_player_cast_bypasses_targeted_los() {
-    let (node, bots) = fixture("playerbots-companion-triggered-cast");
+    let (node, bots, casts) = fixture("playerbots-companion-triggered-cast");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_fixture_companion_wall", &[priest, ally]);
@@ -1047,13 +1054,13 @@ fn playerbots_triggered_player_cast_bypasses_targeted_los() {
         &[priest, ally],
     );
     assert!(health(&node, ally) > before);
-    evidence(&node, "triggered-los-exemption");
+    evidence(&node, &casts, "triggered-los-exemption");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_creature_cast_is_refused_by_targeted_los() {
-    let (node, bots) = fixture("playerbots-companion-creature-cast");
+    let (node, bots, casts) = fixture("playerbots-companion-creature-cast");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_fixture_companion_wall", &[priest, ally]);
@@ -1066,13 +1073,13 @@ fn playerbots_creature_cast_is_refused_by_targeted_los() {
         "{stderr}"
     );
     assert_eq!(health(&node, ally), before);
-    evidence(&node, "creature-los-refusal");
+    evidence(&node, &casts, "creature-los-refusal");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_actor_channel_request_has_a_typed_unsupported_refusal() {
-    let (node, bots) = fixture("playerbots-companion-channel-refusal");
+    let (node, bots, casts) = fixture("playerbots-companion-channel-refusal");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("playerbots_fixture_cast_mode", &[priest, ally, "true"]);
     let action = node.query_rows(&format!(
@@ -1084,19 +1091,19 @@ fn playerbots_actor_channel_request_has_a_typed_unsupported_refusal() {
             .any(|row| row["outcome"].contains("unsupportedChannel")),
         "{action:?}"
     );
-    evidence(&node, "channel-refusal");
+    evidence(&node, &casts, "channel-refusal");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_explicit_cancellation_releases_the_heal_and_resumes_follow() {
-    let (node, bots) = fixture("playerbots-companion-cancel-resume");
+    let (node, bots, casts) = fixture("playerbots-companion-cancel-resume");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_sql("UPDATE game_spell SET cast_time_ms = 60000 WHERE spell_id = 5090100");
     node.assert_call("playerbots_fixture_companion_health", &[ally, "25"]);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[priest]);
     let starting_applied_count = provisioning_applied_count(&node, priest);
-    evidence(&node, "cancel-parked-before-heal");
+    evidence(&node, &casts, "cancel-parked-before-heal");
     pass_once(&node, priest);
     let pending = node.query_rows(&format!(
         "SELECT scheduled_id FROM game_pending_cast WHERE caster_guid = {priest}"
@@ -1105,7 +1112,7 @@ fn playerbots_explicit_cancellation_releases_the_heal_and_resumes_follow() {
     let scheduled_id = pending[0]["scheduled_id"].clone();
     let objective = runner(&node, priest)["objective_sequence"].clone();
     node.assert_call("playerbots_fixture_cancel", &[priest, "false"]);
-    evidence(&node, "cancelled-before-provisioning");
+    evidence(&node, &casts, "cancelled-before-provisioning");
     assert!(node
         .query_rows(&format!(
             "SELECT scheduled_id FROM game_pending_cast WHERE caster_guid = {priest}"
@@ -1121,25 +1128,26 @@ fn playerbots_explicit_cancellation_releases_the_heal_and_resumes_follow() {
     node.assert_call("playerbots_fixture_companion_health", &[ally, "100"]);
     let resumed = resume_follow_after_provisioning(
         &node,
+        &casts,
         priest,
         &objective,
         starting_applied_count,
         "cancel-resume",
     );
     assert!(resumed["companion_heal_target_guid"].contains("none"));
-    evidence(&node, "cancel-resume");
+    evidence(&node, &casts, "cancel-resume");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_completion_time_los_refusal_releases_the_heal_and_resumes_follow() {
-    let (node, bots) = fixture("playerbots-companion-los-resume");
+    let (node, bots, casts) = fixture("playerbots-companion-los-resume");
     let (priest, ally) = (&bots[0], &bots[2]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_fixture_companion_health", &[ally, "25"]);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[priest]);
     let starting_applied_count = provisioning_applied_count(&node, priest);
-    evidence(&node, "los-parked-before-heal");
+    evidence(&node, &casts, "los-parked-before-heal");
     pass_once(&node, priest);
     assert!(poll_until(POLL_TIMEOUT, || !node
         .query_rows(&format!(
@@ -1159,18 +1167,19 @@ fn playerbots_completion_time_los_refusal_releases_the_heal_and_resumes_follow()
     node.assert_call("playerbots_fixture_companion_health", &[ally, "100"]);
     resume_follow_after_provisioning(
         &node,
+        &casts,
         priest,
         &objective,
         starting_applied_count,
         "los-refusal-resume",
     );
-    evidence(&node, "los-refusal-resume");
+    evidence(&node, &casts, "los-refusal-resume");
 }
 
 #[test]
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_death_and_resurrection_preserve_role_then_regroup() {
-    let (node, bots) = fixture("playerbots-companion-death-regroup");
+    let (node, bots, casts) = fixture("playerbots-companion-death-regroup");
     let priest = &bots[0];
     select(&node, priest, "cohort");
     due(&node, priest);
@@ -1181,7 +1190,7 @@ fn playerbots_death_and_resurrection_preserve_role_then_regroup() {
     );
     due(&node, priest);
     assert!(runner(&node, priest)["chosen"].contains("resurrection"));
-    evidence(&node, "dead-objective-retained");
+    evidence(&node, &casts, "dead-objective-retained");
     for _ in 0..3 {
         due(&node, priest);
         if node.query_rows(&format!(
@@ -1198,7 +1207,7 @@ fn playerbots_death_and_resurrection_preserve_role_then_regroup() {
         ))[0]["dead"],
         "false"
     );
-    evidence(&node, "resurrected-before-regroup");
+    evidence(&node, &casts, "resurrected-before-regroup");
     for _ in 0..8 {
         due(&node, priest);
         let state = runner(&node, priest);
@@ -1226,7 +1235,7 @@ fn playerbots_death_and_resurrection_preserve_role_then_regroup() {
         "SELECT role FROM pkg_playerbots_bot WHERE character_guid = {priest}"
     ));
     assert_eq!(bot[0]["role"], "1");
-    evidence(&node, "death-regroup");
+    evidence(&node, &casts, "death-regroup");
 }
 
 #[test]
@@ -1267,7 +1276,7 @@ fn playerbots_populated_pb002_runner_state_upgrades_with_objective_and_foregroun
     assert_eq!(pending_before.len(), 1);
     assert!(before["objective"].contains("returnHome"));
     assert!(before["foreground"].contains("cast"));
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     record_inputs(&node);
     let after = runner(&node, &bot);
     let pending_after = node.query_rows(&format!(
@@ -1305,7 +1314,7 @@ fn playerbots_canonical_lesser_heal_repair_preserves_changed_definitions() {
     let mut node = Standalone::start("playerbots-companion-seed-repair");
     node.publish_module_bytes(&old_wasm);
     node.assert_call("claim_operator", &[]);
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     record_inputs(&node);
     let effect_target = || {
         node.query_rows("SELECT target FROM game_spell_effect WHERE id = 8200")[0]["target"].clone()

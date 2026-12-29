@@ -192,26 +192,12 @@ fn preceding_orders() -> PrecedingOrders {
     PrecedingOrders { wasm, manifest }
 }
 
-fn stage_quest_geometry(node: &Standalone) {
-    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
-    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    support::replace_navigation_rows(node, &rows.join(";"));
-    node.assert_call("debug_set_nav_enabled", &["true"]);
-}
-
 fn fixture(name: &str) -> OrdersFixture {
     let mut node = Standalone::start(name);
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
     let mut bots = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
     bots.sort_by_key(|row| row["character_guid"].parse::<u64>().unwrap());
@@ -759,9 +745,7 @@ fn playerbots_stay_blocks_heal_positioning_but_allows_in_range_healing_and_survi
 fn playerbots_stay_blocks_a_recovery_position_selected_after_normal_recovery() {
     let fixture = fixture("playerbots-orders-stay-recovery");
     let node = &fixture.node;
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
+    support::clear_initial_imports(node);
     node.assert_call(
         "playerbots_quest_loop_fixture_stage_named",
         &[&fixture.priest],
@@ -1775,9 +1759,7 @@ fn playerbots_human_party_suspends_then_rechecks_the_retained_solo_quest() {
     ));
     evidence(&fixture, "solo-party-left");
     assert!(solo_membership.is_empty());
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
+    support::clear_initial_imports(node);
     node.assert_call("playerbots_quest_fixture_stage", &[&fixture.warrior]);
     node.assert_call(
         "playerbots_quest_fixture_admit_accept",
@@ -1891,19 +1873,10 @@ fn playerbots_populated_pb008_state_adds_empty_order_state_without_changing_curr
     );
     let mut node = Standalone::start("playerbots-orders-pb008-migration");
     node.publish_module_bytes(&preceding.wasm);
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1, "unexpected preceding Import Catalogue");
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
+    support::clear_preceding_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_preceding_quest_geometry(&node);
     node.assert_call("playerbots_spawn_role", &["1", "1200", "1200", "50", "0"]);
     let guid = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot")[0]
         ["character_guid"]
@@ -1981,7 +1954,7 @@ fn playerbots_populated_pb008_state_adds_empty_order_state_without_changing_curr
         .to_ascii_lowercase()
         .contains("some"));
 
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded_runner = runner(&node, &guid);
     let upgraded_quest = node.query_rows(&format!(
         "SELECT * FROM pkg_playerbots_quest_objective WHERE character_guid = {guid}"

@@ -106,19 +106,6 @@ const QUEST_ROOTS: [QuestRoot; 7] = [
     },
 ];
 
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let rows =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(rows.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(rows[0]["family"], "weather_seed");
-    assert_eq!(rows[0]["source_sha"], "");
-    assert_eq!(rows[0]["file_hash"], "");
-    assert_eq!(rows[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-}
-
 fn stage_geometry(node: &Standalone) {
     let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
     let x1 = lyracore_shared::terrain::cell_index(1_300.0).unwrap();
@@ -152,6 +139,7 @@ fn fixture(name: &str, count: usize) -> (Standalone, Vec<String>) {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_role",
         &[&count.to_string(), "1200", "1200", "50", "1"],
@@ -169,9 +157,10 @@ fn fixture(name: &str, count: usize) -> (Standalone, Vec<String>) {
 fn quest_fixture(root: QuestRoot, lifecycle: &str, blocked: bool) -> (Standalone, String) {
     let mut node = Standalone::start(&format!("playerbots-action-{}-{lifecycle}", root.label));
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     stage_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
@@ -997,7 +986,7 @@ fn assert_expired_quest_recovery(
 fn playerbots_recovery_position_expires_with_its_retained_quest() {
     let mut node = Standalone::start("playerbots-action-recovery-position-expiry");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
@@ -1022,6 +1011,7 @@ fn playerbots_recovery_position_expires_with_its_retained_quest() {
         node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
         std::thread::sleep(Duration::from_millis(250));
     }
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[&guid]);
     let recovery_deadline = Instant::now() + Duration::from_secs(20);
     let pending = loop {
@@ -1189,6 +1179,7 @@ fn spawn_transfer_party(name: &str) -> TransferFixture {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
     let mut bots = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
     bots.sort_by_key(|bot| bot["character_guid"].parse::<u64>().unwrap());
@@ -1248,7 +1239,7 @@ fn transfer_party(name: &str) -> TransferFixture {
 fn transfer_fixture(name: &str, mode: u8, blocked: bool) -> TransferFixture {
     let fixture = if blocked {
         let fixture = spawn_transfer_party(name);
-        remove_builtin_weather_import_stamp(&fixture.node);
+        support::clear_initial_imports(&fixture.node);
         fixture
             .node
             .assert_call("playerbots_quest_fixture_stage", &[&fixture.companion]);
@@ -1285,7 +1276,7 @@ fn set_transfer_party_membership(fixture: &TransferFixture, mode: u8) {
 
 fn quest_transfer_fixture(name: &str, mode: u8) -> (TransferFixture, Value) {
     let fixture = spawn_transfer_party(name);
-    remove_builtin_weather_import_stamp(&fixture.node);
+    support::clear_initial_imports(&fixture.node);
     stage_geometry(&fixture.node);
     fixture.node.assert_call(
         "playerbots_quest_loop_fixture_stage_named",
@@ -1437,7 +1428,7 @@ fn playerbots_transfer_root_cancels_its_real_areatrigger_approach() {
 
 fn return_home_transfer_pending(name: &str, direct_transfer: bool) -> (TransferFixture, Value) {
     let fixture = spawn_transfer_party(name);
-    remove_builtin_weather_import_stamp(&fixture.node);
+    support::clear_initial_imports(&fixture.node);
     stage_exit_geometry(&fixture.node);
     stage_transfer_roles(&fixture);
     fixture.node.assert_call(

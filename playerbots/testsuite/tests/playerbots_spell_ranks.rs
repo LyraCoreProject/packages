@@ -29,6 +29,7 @@ fn verify_ranks(class: &str, role: &str, ranks: &[(u32, u32, u8, u8)], expected:
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["2", "1200", "1200", "50", class, role],

@@ -74,7 +74,7 @@ fn row(node: &Standalone, sql: &str) -> BTreeMap<String, String> {
 }
 
 fn prepare(node: &Standalone) -> String {
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_initial_imports(node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
     node.assert_call("debug_set_nav_enabled", &["true"]);

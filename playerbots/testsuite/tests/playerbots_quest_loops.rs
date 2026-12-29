@@ -17,41 +17,14 @@ const CHEST_ENTRY: u32 = 161_557;
 const CHEST_GAMEOBJECT: u64 = (0xF110u64 << 48) | CHEST_ENTRY as u64;
 const CHEST_GAMEOBJECT_ALTERNATIVE: u64 = CHEST_GAMEOBJECT + 1;
 
-fn stage_quest_geometry(node: &Standalone) {
-    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
-    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    support::replace_navigation_rows(node, &rows.join(";"));
-    node.assert_call("debug_set_nav_enabled", &["true"]);
-}
-
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let rows =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(rows.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(rows[0]["family"], "weather_seed");
-    assert_eq!(rows[0]["source_sha"], "");
-    assert_eq!(rows[0]["file_hash"], "");
-    assert_eq!(rows[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-}
-
 fn fixture(name: &str, class: u8, role: u8, named: bool) -> (Standalone, String) {
     let mut node = Standalone::start(name);
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::install_caster_starts(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &[
@@ -87,8 +60,23 @@ fn spawn_frozen_foreign_bot(node: &Standalone, subject: &str, x: &str, y: &str) 
         .map(|row| row["character_guid"].clone())
         .find(|guid| guid != subject)
         .expect("foreign bot is absent");
-    node.assert_call("playerbots_fixture_freeze", &[&foreign]);
+    node.assert_call(
+        "playerbots_select_controller",
+        &[&foreign, r#"{"frozen":[]}"#],
+    );
     foreign
+}
+
+fn tag_for_solo_character(node: &Standalone, creature_guid: u64, character_guid: &str) {
+    // A damaging hit earns the tap. Give one-health targets room to survive it.
+    node.assert_sql(&format!(
+        "UPDATE game_world_entity SET health = 2, max_health = 2 WHERE guid = {creature_guid} AND health = 1 AND max_health = 1"
+    ));
+    node.assert_call(
+        "debug_apply_damage",
+        &[&creature_guid.to_string(), "1", character_guid],
+    );
+    assert_solo_loot_tag(node, creature_guid, character_guid);
 }
 
 fn assert_solo_loot_tag(node: &Standalone, creature_guid: u64, character_guid: &str) {
@@ -102,8 +90,23 @@ fn assert_solo_loot_tag(node: &Standalone, creature_guid: u64, character_guid: &
     let members = node.query_rows(&format!(
         "SELECT character_guid FROM game_creature_quest_tap_member WHERE creature_guid = {creature_guid}"
     ));
-    assert_eq!(members.len(), 1, "{members:?}");
-    assert_eq!(members[0]["character_guid"], character_guid);
+    // Core derives recipients from the tagger's current party instead of storing members.
+    assert!(members.is_empty(), "{members:?}");
+    assert!(node
+        .query_rows(&format!(
+            "SELECT group_id FROM game_group_member WHERE character_guid = {character_guid}"
+        ))
+        .is_empty());
+    let target = query_one(
+        node,
+        &format!("SELECT dead, dynamic_flags FROM game_world_entity WHERE guid = {creature_guid}"),
+    );
+    assert_eq!(target["dead"], "false");
+    assert_ne!(
+        target["dynamic_flags"].parse::<u32>().unwrap()
+            & lyracore_shared::constants::unit_dynamic_flags::TAPPED,
+        0,
+    );
     assert!(node
         .query_rows(&format!(
             "SELECT group_id FROM game_creature_loot_tag_group WHERE creature_guid = {creature_guid}"
@@ -741,6 +744,8 @@ fn playerbots_autonomous_talk_kill_and_collect_loops_run_for_all_starter_classes
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_quest_purpose_survives_interruption_death_and_retreats_to_an_observed_position() {
     let (node, guid) = fixture("playerbots-quest-loop-survival", 1, 0, true);
+    support::stage_quest_graveyard_area(&node);
+    node.assert_sql("UPDATE game_graveyard SET x = 1200, y = 1200, z = 50 WHERE id = 105");
     drive_until(&node, &guid, LOOP_TIMEOUT, |node| {
         rewarded(node, &guid, 783)
             && node
@@ -891,6 +896,14 @@ fn playerbots_quest_purpose_survives_interruption_death_and_retreats_to_an_obser
         )["dead"]
             == "false"
     });
+    let revived = query_one(
+        &node,
+        &format!("SELECT x, y FROM game_world_entity WHERE guid = {guid}"),
+    );
+    assert_eq!(
+        (revived["x"].as_str(), revived["y"].as_str()),
+        ("1200", "1200")
+    );
     drive_until(&node, &guid, Duration::from_secs(20), |node| {
         let state = query_one(
             node,
@@ -1379,11 +1392,7 @@ fn playerbots_quest_uses_a_reward_eligible_target_and_retains_productive_work() 
         "playerbots_select_controller",
         &[&guid, "{\"recordOnly\":[]}"],
     );
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     node.assert_call("playerbots_quest_fixture_admit_accept", &[&guid, "7"]);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[&guid]);
 
@@ -1428,11 +1437,7 @@ fn playerbots_quest_uses_a_reward_eligible_target_and_retains_productive_work() 
     );
     assert!(respawned["recovery"].contains(&format!("active = (some = (fight = {alternative}))")));
 
-    node.assert_call(
-        "debug_add_threat",
-        &[&alternative.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, alternative, &foreign);
+    tag_for_solo_character(&node, alternative, &foreign);
     node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
     let switched = query_one(
         &node,
@@ -1909,11 +1914,7 @@ fn playerbots_completed_quest_effect_clock_requires_reward_eligible_damage() {
         &format!("SELECT x, y FROM game_world_entity WHERE guid = {CREATURE_6}"),
     );
     let foreign = spawn_frozen_foreign_bot(&node, &guid, &target["x"], &target["y"]);
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[&guid]);
     node.assert_call(
         "playerbots_fixture_runner_stage_completed_quest_fight",
@@ -2022,10 +2023,10 @@ fn playerbots_completed_quest_effect_clock_requires_reward_eligible_damage() {
 fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
     let mut node = Standalone::start("playerbots-quest-loop-fallback-dispersion");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["25", "1200", "1200", "50", "1", "0"],
@@ -2052,11 +2053,7 @@ fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
         "playerbots_quest_loop_fixture_prepare_dispersion",
         &[&foreign],
     );
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     assert!(node
         .query_rows("SELECT * FROM game_group_member")
         .is_empty());
@@ -2163,10 +2160,10 @@ fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
 fn playerbots_grind_reuses_only_a_reward_eligible_target() {
     let mut node = Standalone::start("playerbots-grind-productive-target");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", "1", "0"],
@@ -2260,8 +2257,7 @@ fn playerbots_grind_reuses_only_a_reward_eligible_target() {
         );
     }
     record_declared_targets(&node, "grind-productive-target-active", &targets);
-    node.assert_call("debug_add_threat", &[&target.to_string(), &foreign, "1"]);
-    assert_solo_loot_tag(&node, target, &foreign);
+    tag_for_solo_character(&node, target, &foreign);
     node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
     let switched = query_one(
         &node,
@@ -2732,7 +2728,7 @@ fn playerbots_retained_creature_source_survives_a_raw_read_limit_through_loot() 
         item_count(&node, &guid, 750) == 8
             || (rewarded(&node, &guid, 33) && turnin_count(&node, &guid, 33) == 1)
     );
-    assert_eq!(first_quest_count(&quest(&node, &guid, 33).unwrap()), 0);
+    assert_eq!(first_quest_count(&quest(&node, &guid, 33).unwrap()), 8);
     let final_runner = query_one(
         &node,
         &format!(
@@ -2985,10 +2981,10 @@ fn playerbots_populated_pb004_quest_objective_and_runner_upgrade_in_place() {
     );
     let mut node = Standalone::start("playerbots-quest-loop-pb004-migration");
     node.publish_module_bytes(&preceding.wasm);
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_preceding_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_preceding_quest_geometry(&node);
     node.assert_call("playerbots_spawn_role", &["1", "1200", "1200", "50", "0"]);
     let guid = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot")[0]
         ["character_guid"]
@@ -3076,7 +3072,7 @@ fn playerbots_populated_pb004_quest_objective_and_runner_upgrade_in_place() {
     assert_eq!(first_quest_count(&quest(&node, &guid, 7).unwrap()), 0);
     assert!(!rewarded(&node, &guid, 7));
 
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded_runner = query_one(
         &node,
         &format!("SELECT * FROM pkg_playerbots_runner WHERE character_guid = {guid}"),

@@ -13,6 +13,7 @@ fn fixture(name: &str, class: &str, role: &str) -> (Standalone, String) {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", class, role],
@@ -789,8 +790,17 @@ fn playerbots_talent_gates_are_atomic_and_use_global_tab_identity() {
                          max_rank: u8,
                          required_points: u32,
                          required_spell: u32| {
+        let mut ranks = [0_u32; 5];
+        for (index, spell) in ranks.iter_mut().enumerate().take(usize::from(max_rank)) {
+            *spell = 5_100_000 + id * 5 + index as u32;
+            node.insert_row(
+                "game_spell",
+                &[("spell_id", spell), ("name", &"Talent rank")],
+            );
+        }
+        let [first, second, third, fourth, fifth] = ranks;
         node.assert_sql(&format!(
-            "INSERT INTO game_talent (talent_id,name,tree_id,tier,column,max_rank,spell_id,required_talent_id,required_points_in_tree,grant_spell_id,tab_id,rank_spell_2,rank_spell_3,rank_spell_4,rank_spell_5,required_talent_rank,required_spell_id) VALUES ({id},'PB005 talent',0,0,0,{max_rank},0,0,{required_points},0,{tab},0,0,0,0,0,{required_spell})"
+            "INSERT INTO game_talent (talent_id,name,tree_id,tier,column,max_rank,spell_id,required_talent_id,required_points_in_tree,grant_spell_id,tab_id,rank_spell_2,rank_spell_3,rank_spell_4,rank_spell_5,required_talent_rank,required_spell_id) VALUES ({id},'PB005 talent',0,0,0,{max_rank},{first},0,{required_points},0,{tab},{second},{third},{fourth},{fifth},0,{required_spell})"
         ));
     };
     insert_talent(9001, 9001, 1, 0, 0);
@@ -805,6 +815,7 @@ fn playerbots_talent_gates_are_atomic_and_use_global_tab_identity() {
     for _ in 0..5 {
         node.assert_call("debug_learn_talent", &[&warrior, "9010"]);
     }
+    assert_eq!(one(&node, &format!("SELECT rank FROM game_character_talent WHERE character_guid = {warrior} AND talent_id = 9010"))["rank"], "5");
     assert_talent_refused_unchanged(&node, &warrior, "9020");
     write_evidence(
         &node,
@@ -890,7 +901,7 @@ fn playerbots_provisioning_migrates_populated_pb002_runner_state() {
         .to_ascii_lowercase()
         .contains("movement"));
 
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded = one(
         &node,
         &format!("SELECT * FROM pkg_playerbots_runner WHERE character_guid = {guid}"),

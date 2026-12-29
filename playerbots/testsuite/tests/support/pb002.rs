@@ -1,8 +1,8 @@
 use super::evidence::{digest_files, git};
 
-const PB002_CORE: &str = "e6a755db0a150bbf73ad97b972fe829f20f6816c";
+const PB002_CORE: &str = "e6bd8e0b8a7c0c4ffd1c44c1531c36dbc6f6894d";
 const PB002_CORE_TREE: &str = "0769d6b7cd96d7e23a7ad16528399544ece0e2ec";
-const PB002_COLLECTION: &str = "155c9e401afb06d5731acedf8fc35a81dbe4aaa6";
+const PB002_COLLECTION: &str = "08851bb7a160b0a7e593618d5ae7df154b612dca";
 const PB002_COLLECTION_TREE: &str = "e2558a9cf421a74f79497ef361dbbfceb911a0d1";
 const PB002_PACKAGE_IDENTITY: &str =
     "33fcb8a217aad84f46f9ad65efdad23be24bad8e29828777de7c7e6469417161";

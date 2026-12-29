@@ -128,6 +128,8 @@ fn playerbots_teleport_cancels_the_previous_movement_destination() {
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
     let (node, bot, _) = moving_relocation_fixture("playerbots-teleport-ghost");
+    support::stage_quest_graveyard_area(&node);
+    node.assert_sql("UPDATE game_graveyard SET x = 1180, y = 1200, z = 50 WHERE id = 105");
     select(&node, &bot, "frozen");
     let stopped = node.query_rows(&format!(
         "SELECT dur_ms, spline_id FROM game_creature_spline WHERE guid = {bot}"
@@ -150,6 +152,7 @@ fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
         0
     );
     assert_ne!(released["x"], dead["x"]);
+    assert_eq!(released["x"], "1180");
     assert_relocation_stop(&node, &bot, &released, previous_id);
 
     node.assert_call("debug_arm_instance_tick", &["0", "500"]);
@@ -185,13 +188,16 @@ fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_teleport_replaces_a_movement_legs_partition_before_departure() {
     let (node, bot, previous_id) = moving_relocation_fixture("playerbots-teleport-partition");
-    relocation_state(&node, &bot, "before-departure");
+    let before = relocation_state(&node, &bot, "before-departure");
+    assert_eq!(before["map_id"], "0");
     node.assert_call("debug_teleport", &[&bot, "1", "1300", "1250", "50", "0"]);
+    // Sessionless Characters arrive immediately. No body remains in the old partition.
     assert!(node
         .query_rows(&format!(
-            "SELECT guid FROM game_world_entity WHERE guid = {bot}"
+            "SELECT guid FROM game_world_entity WHERE guid = {bot} AND map_id = 0"
         ))
         .is_empty());
+    let arrived = relocation_state(&node, &bot, "after-arrival");
     let mut destination = node.query_rows(&format!(
         "SELECT map_id, pending_instance_id, x, y, z FROM game_character WHERE guid = {bot}"
     ))[0]
@@ -200,6 +206,9 @@ fn playerbots_teleport_replaces_a_movement_legs_partition_before_departure() {
         "instance_id".into(),
         destination["pending_instance_id"].clone(),
     );
+    for field in ["map_id", "instance_id", "x", "y", "z"] {
+        assert_eq!(arrived[field], destination[field], "{field}");
+    }
     assert_eq!(destination["map_id"], "1");
     assert_eq!(destination["x"].parse::<f32>().unwrap(), 1300.0);
     assert_eq!(destination["y"].parse::<f32>().unwrap(), 1250.0);
@@ -1426,7 +1435,7 @@ fn playerbots_runner_migrates_populated_preceding_wasm_and_backfills_boundedly()
     assert!(!goals.is_empty());
     assert!(!actions.is_empty());
     assert!(!quests.is_empty());
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     record_inputs(&node);
     let upgraded = node.query_rows("SELECT * FROM pkg_playerbots_bot");
     assert_eq!(upgraded.len(), roster.len());
@@ -1469,8 +1478,8 @@ fn playerbots_runner_migrates_populated_preceding_wasm_and_backfills_boundedly()
         path,
         serde_json::to_vec_pretty(&serde_json::json!({
             "spacetimedb": "2.14.0",
-            "preceding_core": "be3fa67d0f0c24749230560544a3e8e8b577f61d",
-            "preceding_collection": "5724de1660a2628e88320914bdd5abb0c69da517",
+            "preceding_core": "7c14033d58e10278f931b875264952cda765e1cd",
+            "preceding_collection": "558c02667470bce504550395d9ad022be913d8ed",
             "preceding_wasm_identity": blake3::hash(&old_wasm).to_hex().to_string(),
             "new_wasm_identity": blake3::hash(support::module_bytes()).to_hex().to_string(),
             "preceding_roster": roster, "preceding_goals": goals, "preceding_actions": actions,
@@ -2261,7 +2270,12 @@ fn playerbots_runner_selection_owns_normal_invites_and_group_consent() {
         select(&node, bot, mode);
         assert!(node
             .query_rows(&format!(
-                "SELECT * FROM game_bot_invite_intent WHERE inviter_guid = {bot}"
+                "SELECT * FROM game_group_member WHERE character_guid = {bot}"
+            ))
+            .is_empty());
+        assert!(node
+            .query_rows(&format!(
+                "SELECT * FROM game_group_invite WHERE inviter_guid = {bot}"
             ))
             .is_empty());
     }
