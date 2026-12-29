@@ -171,10 +171,13 @@ fn search_entities(
                 continue;
             }
             let cells = grid_cell_id(gx, low)..=grid_cell_id(gx, high);
-            for entity in entities
+            let column = entities
                 .by_cell()
                 .filter((me.map_id, me.instance_id, cells))
-                .filter(|entity| entity.entry >= 1)
+                .filter(|entity| entity.entry >= 1);
+            // One extra row distinguishes exhaustion from an exact fit.
+            for entity in
+                super::ordered::first(column, RAW_ENTITY_LIMIT - scanned + 1, |entity| entity.cell)
             {
                 if scanned == RAW_ENTITY_LIMIT {
                     exhausted = true;

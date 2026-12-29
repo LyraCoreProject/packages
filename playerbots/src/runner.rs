@@ -720,13 +720,8 @@ fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
     let mut companions = Vec::with_capacity(COMPANION_BATCH_LIMIT);
     let mut combat = Vec::with_capacity(COMBAT_BATCH_LIMIT);
     let mut background = Vec::with_capacity(BATCH_LIMIT);
-    for bot in ctx
-        .db
-        .pkg_playerbots_bot()
-        .by_due()
-        .filter(..=now)
-        .take(DUE_SCAN_LIMIT)
-    {
+    let due = ctx.db.pkg_playerbots_bot().by_due().filter(..=now);
+    for bot in super::ordered::first(due, DUE_SCAN_LIMIT, |bot| (bot.next_think_micros, bot.id)) {
         let companion = companions.len() < COMPANION_BATCH_LIMIT
             && bot.controller == Controller::Cohort
             && ctx
@@ -883,15 +878,18 @@ pub(super) fn pass(ctx: &ReducerContext) {
         bots.id().update(bot);
     }
     movement::pass(ctx, now);
-    let deferred = bots.by_due().filter(..=now).next();
+    let deferred = bots
+        .by_due()
+        .filter(..=now)
+        .map(|bot| bot.next_think_micros)
+        .min();
     let row = PlayerbotsScheduler {
         id: 0,
         observed_micros: now,
         processed: count as u32,
         processed_guids: guids,
         excess_due: deferred.is_some(),
-        oldest_deferred_lag_micros: deferred
-            .map_or(0, |bot| now.saturating_sub(bot.next_think_micros).max(0)),
+        oldest_deferred_lag_micros: deferred.map_or(0, |due| now.saturating_sub(due).max(0)),
     };
     let rows = ctx.db.pkg_playerbots_scheduler();
     if rows.id().find(0).is_some() {

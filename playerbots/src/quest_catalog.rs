@@ -1814,11 +1814,13 @@ impl Catalog {
     fn ordered(&mut self, ctx: &ReducerContext) -> Vec<u32> {
         self.order
             .get_or_insert_with(|| {
-                ctx.db
+                let quests = ctx
+                    .db
                     .pkg_playerbots_catalog_quest()
                     .by_order()
-                    .filter((CATALOG_REVISION, 0u16..=u16::MAX))
-                    .take(CATALOG_WALK_LIMIT)
+                    .filter((CATALOG_REVISION, 0u16..=u16::MAX));
+                super::ordered::first(quests, CATALOG_WALK_LIMIT, |quest| quest.catalog_order)
+                    .into_iter()
                     .map(|quest| {
                         let entry = quest.quest_entry;
                         self.quests

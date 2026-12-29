@@ -24,6 +24,7 @@ mod class_behavior;
 mod companion;
 mod decision;
 mod goals;
+mod ordered;
 mod orders;
 mod population;
 #[cfg(feature = "debug_reducers")]
