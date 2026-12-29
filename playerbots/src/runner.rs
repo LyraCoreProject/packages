@@ -25,6 +25,7 @@ const COMPANION_BATCH_LIMIT: usize = 16;
 const COMBAT_BATCH_LIMIT: usize = 64;
 const CONTROLLER_MIGRATION_BATCH_LIMIT: usize = 16;
 const INTERVAL: i64 = 1_000_000;
+const DUE_TOLERANCE_MICROS: i64 = 50_000;
 const OBJECTIVE_LIFETIME: i64 = 120_000_000;
 const DEFER_INTERVAL: i64 = 30_000_000;
 const HISTORY_LIMIT: usize = 8;
@@ -594,6 +595,13 @@ impl PlayerbotsRunner {
         })
     }
 
+    fn travel_ready(&self, now: i64) -> bool {
+        // A slightly early turn must not replace ordinary travel with Hold. Keep explicit waits.
+        self.next_eligible_micros <= now
+            || (self.next_eligible_micros == self.observed_micros.saturating_add(INTERVAL)
+                && self.next_eligible_micros <= due_through(now))
+    }
+
     fn refusal_retry_at(&mut self, reason: Failure, now: i64) -> i64 {
         if let Some(retry_at) = self
             .failures
@@ -754,11 +762,26 @@ fn legacy_pass(
     }
 }
 
+fn due_through(now: i64) -> i64 {
+    now.saturating_add(DUE_TOLERANCE_MICROS)
+}
+
+fn next_think(planned: i64, now: i64) -> i64 {
+    // Skip missed turns without moving the bot's one-second cadence to the pass start.
+    let elapsed = due_through(now).saturating_sub(planned).max(0);
+    let intervals = elapsed / INTERVAL + 1;
+    planned.saturating_add(intervals.saturating_mul(INTERVAL))
+}
+
 fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
     let mut companions = Vec::with_capacity(COMPANION_BATCH_LIMIT);
     let mut combat = Vec::with_capacity(COMBAT_BATCH_LIMIT);
     let mut background = Vec::with_capacity(BATCH_LIMIT);
-    let due = ctx.db.pkg_playerbots_bot().by_due().filter(..=now);
+    let due = ctx
+        .db
+        .pkg_playerbots_bot()
+        .by_due()
+        .filter(..=due_through(now));
     for bot in super::ordered::first(due, DUE_SCAN_LIMIT, |bot| (bot.next_think_micros, bot.id)) {
         let companion = companions.len() < COMPANION_BATCH_LIMIT
             && bot.controller == Controller::Cohort
@@ -842,12 +865,16 @@ pub(super) fn pass(ctx: &ReducerContext) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
     let bots = ctx.db.pkg_playerbots_bot();
     let due = due_batch(ctx, now);
-    let guids = due.iter().map(|b| b.character_guid).collect();
-    let count = due.len();
+    let mut guids = Vec::with_capacity(due.len());
     let mut batch = Batch::default();
     for mut bot in due {
         let mut state = PlayerbotsRunner::load(ctx, bot.character_guid)
             .unwrap_or_else(|| PlayerbotsRunner::initial(bot.character_guid, now));
+        // The first turn has an explicit start time. Only recurring turns tolerate jitter.
+        if bot.next_think_micros > now && state.chosen.is_none() {
+            continue;
+        }
+        guids.push(bot.character_guid);
         if crate::actor::sessionless_action_gate(ctx, bot.character_guid).is_err() {
             if matches!(bot.controller, Controller::Legacy | Controller::Cohort) {
                 stop(ctx, bot.character_guid, &mut state);
@@ -911,7 +938,7 @@ pub(super) fn pass(ctx: &ReducerContext) {
         bot.next_think_micros = if bot.controller == Controller::Frozen {
             i64::MAX
         } else {
-            now.saturating_add(INTERVAL)
+            next_think(bot.next_think_micros, now)
         };
         bots.id().update(bot);
     }
@@ -924,7 +951,7 @@ pub(super) fn pass(ctx: &ReducerContext) {
     let row = PlayerbotsScheduler {
         id: 0,
         observed_micros: now,
-        processed: count as u32,
+        processed: guids.len() as u32,
         processed_guids: guids,
         excess_due: deferred.is_some(),
         oldest_deferred_lag_micros: deferred.map_or(0, |due| now.saturating_sub(due).max(0)),
@@ -2086,7 +2113,7 @@ fn run(
     let mut travel_action = node(Action::Move(MoveTarget::Home), Reason::ReturnHome, 100);
     travel_action.readiness = if !partition_ok {
         Readiness::Refused
-    } else if state.next_eligible_micros > now {
+    } else if !state.travel_ready(now) {
         Readiness::NotBefore(state.next_eligible_micros)
     } else {
         Readiness::Ready
@@ -3370,3 +3397,43 @@ crate::game_hook!(on_group_invite, fn playerbots_auto_accept(ctx, payload) {
         ),
     }
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_passes_keep_the_planned_interval() {
+        let mut planned = INTERVAL;
+        for (turn, early) in [13, 50_000, 1, 0].into_iter().enumerate() {
+            let now = (turn as i64 + 1) * INTERVAL - early;
+            assert!(planned <= due_through(now));
+            planned = next_think(planned, now);
+            assert_eq!(planned, (turn as i64 + 2) * INTERVAL);
+            assert!(planned > due_through(now));
+        }
+        assert!(due_through(planned - 50_001) < planned);
+        assert_eq!(next_think(i64::MAX, planned), i64::MAX);
+    }
+
+    #[test]
+    fn travel_tolerates_tick_jitter_but_respects_deferral() {
+        let mut state = PlayerbotsRunner::initial(1, 0);
+        state.next_eligible_micros = INTERVAL;
+        assert!(state.travel_ready(INTERVAL - 13));
+        state.next_eligible_micros = DEFER_INTERVAL;
+        assert!(!state.travel_ready(DEFER_INTERVAL - 13));
+    }
+
+    #[test]
+    fn late_passes_keep_the_original_deadline_and_skip_missed_turns() {
+        let mut planned = 0;
+        for now in [692_977, 1_692_469, 2_567_952] {
+            assert!(planned <= due_through(now));
+            planned = next_think(planned, now);
+            assert!(planned > due_through(now));
+        }
+        assert_eq!(planned, 3 * INTERVAL);
+        assert_eq!(next_think(1, 5_600_000), 6_000_001);
+    }
+}
