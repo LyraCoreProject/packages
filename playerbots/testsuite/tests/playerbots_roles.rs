@@ -1504,10 +1504,23 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
 
     assert_eq!(upgraded_rotations.len(), preceding_rotations.len() + 5);
     assert_eq!(upgraded_kit.len(), preceding_kit.len() + 5);
-    assert!(preceding_rotations
-        .iter()
-        .all(|row| upgraded_rotations.contains(row)));
-    assert!(preceding_kit.iter().all(|row| upgraded_kit.contains(row)));
+    // The two default Paladin roles now use the replacement Seal. Operator edits stay intact.
+    for (previous, upgraded) in [
+        (&preceding_rotations, &upgraded_rotations),
+        (&preceding_kit, &upgraded_kit),
+    ] {
+        let mut replaced = Vec::new();
+        for old in previous {
+            let mut expected = old.clone();
+            if old["class"] == "2" && old["spell_id"] == "20154" {
+                replaced.push(old["role"].as_str());
+                expected.insert("spell_id".into(), "21084".into());
+            }
+            assert!(upgraded.contains(&expected), "{expected:?}");
+        }
+        replaced.sort_unstable();
+        assert_eq!(replaced, [TANK, DAMAGE]);
+    }
     for (class, role, priority, spell, condition) in [
         (WARRIOR, TANK, "10", "78", "0"),
         ("1", TANK, "20", "6673", "2"),

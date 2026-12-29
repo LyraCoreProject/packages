@@ -924,7 +924,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     needs: firewall
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Allow the build, ten 600-second journeys and the separate Warrior level-gap test.
+    timeout-minutes: ${{ matrix.run_level_gap && 140 || 120 }}
     strategy:
       fail-fast: false
       matrix:
