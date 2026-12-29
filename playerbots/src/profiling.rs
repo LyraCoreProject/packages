@@ -7,8 +7,8 @@ pub(super) struct Decision {
 }
 
 impl Decision {
-    pub(super) fn start(ctx: &ReducerContext, guid: u64, generation: u64, now: i64) -> Self {
-        let identity = super::config_parsed(ctx, "decision_profile", false).then(|| {
+    pub(super) fn start(enabled: bool, guid: u64, generation: u64, now: i64) -> Self {
+        let identity = enabled.then(|| {
             format!("playerbots_phase guid={guid} generation={generation} observed_micros={now}")
         });
         let mut profile = Self {

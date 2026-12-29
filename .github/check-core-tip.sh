@@ -84,7 +84,12 @@ for package_dir in "${package_dirs[@]}"; do
 done
 
 # Check the linked Packages before any caller-selected verification command.
-cargo +1.97.1 test --manifest-path "$core_root/Cargo.toml" -p lyracore-module --test package_api_lint
+# Core 0.1.0 keeps this test in the Module; later versions keep it with the source scans.
+lint_owner=lyracore-module
+if [ -f "$core_root/crates/lyracore-source-scan/tests/package_api_lint.rs" ]; then
+    lint_owner=lyracore-source-scan
+fi
+cargo +1.97.1 test --manifest-path "$core_root/Cargo.toml" -p "$lint_owner" --test package_api_lint
 
 # The default check: every collection Package compiles into the module. A caller that needs the
 # same linked tree for something else (e.g. the datascripts job's typegen/typecheck chain) passes
