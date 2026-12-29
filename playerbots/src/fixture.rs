@@ -3091,11 +3091,7 @@ pub fn playerbots_fixture_runner_stage_completed_quest_wait(
         .game_world_entity()
         .by_cell()
         .filter((destination.map_id, destination.instance_id))
-        .filter(|entity| {
-            !entity.is_player()
-                && entity.entry == target_entry
-                && !entity.dead
-        })
+        .filter(|entity| !entity.is_player() && entity.entry == target_entry && !entity.dead)
         .map(|entity| entity.guid)
         .collect();
     if targets.is_empty() {
@@ -4271,7 +4267,8 @@ fn set_provision_action(
         .filter(guid)
         .next()
         .ok_or("bot missing")?;
-    let cursor = super::provisioning::profile_actions(ctx, &bot)
+    let level = crate::actor::live_entity(ctx, guid).map_or(0, |entity| entity.level);
+    let cursor = super::provisioning::profile_actions(ctx, &bot, level, &mut Default::default())
         .map_err(|refusal| refusal.detail)?
         .iter()
         .position(|action| wanted(*action))
@@ -4316,6 +4313,7 @@ pub fn playerbots_fixture_provision_steps(
             ctx,
             &bot,
             ctx.timestamp.to_micros_since_unix_epoch(),
+            &mut Default::default(),
         );
     }
     Ok(())

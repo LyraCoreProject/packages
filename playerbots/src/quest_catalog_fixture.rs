@@ -2700,15 +2700,17 @@ pub fn playerbots_quest_fixture_held_becomes_unsupported(
         quests.insert(prefix);
     }
     quests.quest_entry().update(held);
-    let selected = match quest_catalog::reconcile_active(ctx, character_guid, &[]) {
-        quest_catalog::ReconcileResult::Found(selected) => selected,
-        quest_catalog::ReconcileResult::Missing => {
-            return Err("supported held alternative missing".to_string());
-        }
-        quest_catalog::ReconcileResult::ReadLimit => {
-            return Err("held quest read limit reached".to_string());
-        }
-    };
+    quest_catalog::ensure_catalog(ctx);
+    let selected =
+        match quest_catalog::reconcile_active(ctx, &mut Default::default(), character_guid, &[]) {
+            quest_catalog::ReconcileResult::Found(selected) => selected,
+            quest_catalog::ReconcileResult::Missing => {
+                return Err("supported held alternative missing".to_string());
+            }
+            quest_catalog::ReconcileResult::ReadLimit => {
+                return Err("held quest read limit reached".to_string());
+            }
+        };
     if selected.quest_entry != 5261 {
         return Err(format!(
             "expected quest 5261 after quest 7 became unsupported, got {}",
@@ -2777,7 +2779,8 @@ pub fn playerbots_quest_fixture_lose_provided_item(
     } else {
         crate::tables::ItemInstance::delete(ctx, item.guid);
     }
-    match quest_catalog::reconcile_active(ctx, character_guid, &[]) {
+    quest_catalog::ensure_catalog(ctx);
+    match quest_catalog::reconcile_active(ctx, &mut Default::default(), character_guid, &[]) {
         quest_catalog::ReconcileResult::Found(_) => {
             return Err("held quest remained admitted without its provided item".to_string());
         }

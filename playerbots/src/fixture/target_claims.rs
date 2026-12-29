@@ -57,6 +57,22 @@ pub fn playerbots_fixture_solo_target_claim(
 ) -> Result<(), String> {
     crate::package::require_operator(ctx)?;
     crate::package::fixture::require_no_imported_content(ctx)?;
+    if case == "column-respawn" {
+        let target = companion_creature_guid(ENTRY);
+        let bot = ctx
+            .db
+            .pkg_playerbots_bot()
+            .iter()
+            .next()
+            .ok_or("missing bot")?;
+        // This call writes a later cell. Its row arrives before the saved part of the column.
+        add_target(ctx, target, target + 96, 1240.0)?;
+        companion_unit(ctx, target + 96, 1240.0, 1100.0, 100)?;
+        if !available(ctx, bot.character_guid, target)? {
+            return Err("a later cell displaced the 96th creature".into());
+        }
+        return Ok(());
+    }
     if ctx.db.pkg_playerbots_bot().iter().next().is_some() {
         return Err("target claim fixture requires a fresh, private Shard".into());
     }
@@ -111,6 +127,17 @@ pub fn playerbots_fixture_solo_target_claim(
     entity.health = 1000;
     entity.max_health = 1000;
     entity.update(ctx);
+    if case == "column-save" {
+        // The first 95 creatures and the one in the next call lie just outside the search radius.
+        for offset in 1..96 {
+            add_target(ctx, target, target + offset, 1240.0)?;
+            companion_unit(ctx, target + offset, 1240.0, 1300.0, 100)?;
+        }
+        if !available(ctx, owner, target)? {
+            return Err("the 96th creature was not available before the respawn".into());
+        }
+        return Ok(());
+    }
     playerbots_fixture_runner_pass_once(ctx, owner)?;
     if fight(ctx, owner) != Some(target) {
         let state = ctx.db.pkg_playerbots_runner().character_guid().find(owner);
@@ -179,7 +206,8 @@ pub fn playerbots_fixture_solo_target_claim(
             rows.character_guid().update(state);
             let me = crate::actor::live_entity(ctx, other)?;
             if !matches!(
-                TargetClaims::read(ctx, me.guid).availability(ctx, target),
+                TargetClaims::read(ctx, me.guid)
+                    .availability(ctx, &crate::actor::live_entity(ctx, target)?),
                 Availability::ReadLimit
             ) {
                 return Err("new claims were allowed before backfill".into());
@@ -227,7 +255,8 @@ pub fn playerbots_fixture_solo_target_claim(
                     rows.character_guid().update(state);
                     let rows_on_target = index + 1;
                     match (
-                        TargetClaims::read(ctx, other).availability(ctx, crowded),
+                        TargetClaims::read(ctx, other)
+                            .availability(ctx, &crate::actor::live_entity(ctx, crowded)?),
                         rows_on_target,
                     ) {
                         (Availability::Available, 1..=16) | (Availability::ReadLimit, 17) => {}

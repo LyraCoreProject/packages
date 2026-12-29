@@ -3,7 +3,7 @@
 use super::actions::{self, ActionKind, ActionOutcome};
 use super::decision::{Action, Candidate, CastAction, MoveTarget, QuestInteraction, Reason};
 use super::runner::{Destination, ObjectiveKind, PlayerbotsRunner, Running};
-use crate::tables::{game_aura, game_creature_spline, game_gameobject, game_world_entity};
+use crate::tables::{game_aura, game_creature_spline, game_gameobject};
 use spacetimedb::ReducerContext;
 
 const CHANGE_APPROACH_MICROS: i64 = 10_000_000;
@@ -158,7 +158,7 @@ fn destination(
 ) -> Option<Destination> {
     let target = work.target();
     let point = target
-        .and_then(|guid| ctx.db.game_world_entity().guid().find(guid))
+        .and_then(|guid| crate::actor::live_entity(ctx, guid).ok())
         .filter(|unit| (unit.map_id, unit.instance_id) == (me.map_id, me.instance_id))
         .map(|unit| crate::actor::position(ctx, &unit).point())
         .or_else(|| {
@@ -461,7 +461,7 @@ impl Recovery {
         let health = attempt
             .work
             .target()
-            .and_then(|guid| ctx.db.game_world_entity().guid().find(guid))
+            .and_then(|guid| crate::actor::live_entity(ctx, guid).ok())
             .filter(|target| (target.map_id, target.instance_id) == (me.map_id, me.instance_id))
             .map(|target| target.health);
         // Another party member's damage or healing does not advance this bot's approach.
@@ -662,7 +662,7 @@ impl Recovery {
                 stalled_micros: 0,
                 target_health: work
                     .target()
-                    .and_then(|guid| ctx.db.game_world_entity().guid().find(guid))
+                    .and_then(|guid| crate::actor::live_entity(ctx, guid).ok())
                     .map(|unit| unit.health),
                 position: None,
                 route: None,

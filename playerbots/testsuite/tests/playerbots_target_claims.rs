@@ -3,12 +3,14 @@
 mod support;
 use support::Standalone;
 
-fn verify(case: &str) {
+fn verify(cases: &[&str]) {
     let mut node = Standalone::start("playerbots-target-claims");
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    node.assert_call("playerbots_fixture_solo_target_claim", &[case]);
+    for case in cases {
+        node.assert_call("playerbots_fixture_solo_target_claim", &[*case]);
+    }
 }
 
 macro_rules! case {
@@ -16,7 +18,7 @@ macro_rules! case {
         #[test]
         #[ignore = "requires the pinned Standalone and Module Wasm"]
         fn $name() {
-            verify($case);
+            verify(&[$case]);
         }
     };
 }
@@ -121,4 +123,10 @@ fn additive_claim_index_preserves_existing_runner_state() {
         ))[0]["solo_target_guid"],
         "0"
     );
+}
+
+#[test]
+#[ignore = "requires the pinned Standalone and Module Wasm"]
+fn a_later_cell_written_this_tick_does_not_displace_the_last_target() {
+    verify(&["column-save", "column-respawn"]);
 }
