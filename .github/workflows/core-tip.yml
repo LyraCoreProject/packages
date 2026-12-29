@@ -286,6 +286,8 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/playerbots-pb002-preceding-target"
           cargo clean --manifest-path "$GITHUB_WORKSPACE/preceding-pb002-core/Cargo.toml" -p lyracore-module
           "$GITHUB_WORKSPACE/preceding-pb002-collection/.github/check-core-tip.sh" "$GITHUB_WORKSPACE/preceding-pb002-core" \
+            python3 "$GITHUB_WORKSPACE/collection/.github/build-baseline-with-schedule-control.py" \
+              "$GITHUB_WORKSPACE/preceding-pb002-core" \
             cargo build --manifest-path "$GITHUB_WORKSPACE/preceding-pb002-core/Cargo.toml" \
             --locked --release --target wasm32-unknown-unknown -p lyracore-module --features=debug_reducers
           cp "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/lyracore_module.wasm" "$RUNNER_TEMP/playerbots-pb002-preceding.wasm"
@@ -375,6 +377,8 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/playerbots-roles-preceding-target"
           cargo clean --manifest-path "$GITHUB_WORKSPACE/preceding-roles-core/Cargo.toml" -p lyracore-module
           "$GITHUB_WORKSPACE/preceding-roles-collection/.github/check-core-tip.sh" "$GITHUB_WORKSPACE/preceding-roles-core" \
+            python3 "$GITHUB_WORKSPACE/collection/.github/build-baseline-with-schedule-control.py" \
+              "$GITHUB_WORKSPACE/preceding-roles-core" \
             cargo build --manifest-path "$GITHUB_WORKSPACE/preceding-roles-core/Cargo.toml" \
             --locked --release --target wasm32-unknown-unknown -p lyracore-module --features=debug_reducers
           wasm_path="$RUNNER_TEMP/playerbots-roles-preceding.wasm"
@@ -462,6 +466,8 @@ jobs:
           "$GITHUB_WORKSPACE/preceding-quest-collection/.github/check-core-tip.sh" \
             "$GITHUB_WORKSPACE/preceding-quest-core" \
             bash -eu -o pipefail -c '
+              python3 "$GITHUB_WORKSPACE/collection/.github/build-baseline-with-schedule-control.py" \
+                "$GITHUB_WORKSPACE/preceding-quest-core" \
               cargo build --manifest-path "$GITHUB_WORKSPACE/preceding-quest-core/Cargo.toml" \
                 --locked --release --target wasm32-unknown-unknown \
                 -p lyracore-module --features=debug_reducers
@@ -551,6 +557,8 @@ jobs:
           "$GITHUB_WORKSPACE/preceding-recovery-collection/.github/check-core-tip.sh" \
             "$GITHUB_WORKSPACE/preceding-recovery-core" \
             bash -eu -o pipefail -c '
+              python3 "$GITHUB_WORKSPACE/collection/.github/build-baseline-with-schedule-control.py" \
+                "$GITHUB_WORKSPACE/preceding-recovery-core" \
               cargo build --manifest-path "$GITHUB_WORKSPACE/preceding-recovery-core/Cargo.toml" \
                 --locked --release --target wasm32-unknown-unknown \
                 -p lyracore-module --features=debug_reducers
@@ -640,6 +648,8 @@ jobs:
           "$GITHUB_WORKSPACE/preceding-orders-collection/.github/check-core-tip.sh" \
             "$GITHUB_WORKSPACE/preceding-orders-core" \
             bash -eu -o pipefail -c '
+              python3 "$GITHUB_WORKSPACE/collection/.github/build-baseline-with-schedule-control.py" \
+                "$GITHUB_WORKSPACE/preceding-orders-core" \
               cargo build --manifest-path "$GITHUB_WORKSPACE/preceding-orders-core/Cargo.toml" \
                 --locked --release --target wasm32-unknown-unknown \
                 -p lyracore-module --features=debug_reducers

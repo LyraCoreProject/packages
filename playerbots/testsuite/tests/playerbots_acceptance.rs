@@ -40,19 +40,6 @@ fn query_one(node: &Standalone, sql: &str) -> BTreeMap<String, String> {
         .unwrap_or_else(|| panic!("query returned no row: {sql}"))
 }
 
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let rows =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(rows.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(rows[0]["family"], "weather_seed");
-    assert_eq!(rows[0]["source_sha"], "");
-    assert_eq!(rows[0]["file_hash"], "");
-    assert_eq!(rows[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-}
-
 fn git(path: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .current_dir(path)
@@ -105,21 +92,6 @@ fn save(node: &Standalone, suffix: &str, state: serde_json::Value) {
     let path = support::log_dir().join(format!("{}-{suffix}.json", node.shard_name()));
     std::fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
     eprintln!("acceptance evidence: {}", path.display());
-}
-
-fn stage_quest_geometry(node: &Standalone) {
-    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
-    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    support::replace_navigation_rows(node, &rows.join(";"));
-    node.assert_call("debug_set_nav_enabled", &["true"]);
 }
 
 fn structured_number(value: &str, field: &str) -> i64 {
@@ -1706,10 +1678,11 @@ fn assert_complete(
 fn run_whole_journey(case: JourneyCase) {
     let mut node = Standalone::start(&format!("playerbots-acceptance-seed-{}", case.seed));
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::install_caster_starts(&node);
+    support::stage_quest_geometry(&node);
     let (guid, staged) = stage_journey(&node, case);
     assert_staged(&node, &guid, case, &staged);
     let begun = begin_and_observe_first_decision(&node, &guid, case);
@@ -1765,8 +1738,7 @@ fn level_gap_snapshot(node: &Standalone, guid: &str) -> serde_json::Value {
         "sources": node.query_rows(&format!("SELECT guid, entry, level, health, max_health, dead, map_id, instance_id, x, y, z FROM game_world_entity WHERE entry = {LEVEL_GAP_SOURCE_ENTRY}")),
         "spawns": node.query_rows(&format!("SELECT guid, entry, map_id, x, y, z, life_seq FROM game_creature_spawn WHERE entry = {LEVEL_GAP_SOURCE_ENTRY}")),
         "kills": node.query_rows(&format!("SELECT * FROM pkg_playerbots_acceptance_level_gap_kill WHERE character_guid = {guid}")),
-        "xp_events": node.query_rows("SELECT killed_guid, total_exp, is_kill, created_at FROM game_xp_event"),
-        "levelups": node.query_rows("SELECT new_level, created_at FROM game_levelup_event"),
+        "saved_progress": node.query_rows(&format!("SELECT level, xp, next_level_xp FROM game_character WHERE guid = {guid}")),
     })
 }
 
@@ -1794,10 +1766,10 @@ fn assert_level_gap_graveyard(staged: &serde_json::Value) {
 fn playerbots_acceptance_level_gap_uses_ordinary_kill_xp() {
     let mut node = Standalone::start("playerbots-acceptance-level-gap");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call("playerbots_acceptance_stage_level_gap", &[]);
     let guid = query_one(
         &node,

@@ -13,6 +13,7 @@ fn fixture(name: &str, class: &str, role: &str) -> (Standalone, String) {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", class, role],
@@ -890,7 +891,7 @@ fn playerbots_provisioning_migrates_populated_pb002_runner_state() {
         .to_ascii_lowercase()
         .contains("movement"));
 
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded = one(
         &node,
         &format!("SELECT * FROM pkg_playerbots_runner WHERE character_guid = {guid}"),

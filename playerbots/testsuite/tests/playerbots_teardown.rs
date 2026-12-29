@@ -45,6 +45,7 @@ fn teardown_leaves_every_bot_dormant_and_every_package_table_empty() {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn",
         &["3", SPAWN_AT.0, SPAWN_AT.1, SPAWN_AT.2],

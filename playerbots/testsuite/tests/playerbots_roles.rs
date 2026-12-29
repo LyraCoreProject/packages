@@ -11,9 +11,9 @@ const MAGE: &str = "8";
 const TANK: &str = "0";
 const HEALER: &str = "1";
 const DAMAGE: &str = "2";
-const PRECEDING_CORE: &str = "dae05c1b78cfd4b59f24968ec8be41f75ce896d1";
+const PRECEDING_CORE: &str = "3d14c541a33951c7bef6a0508474cf0387713c5b";
 const PRECEDING_CORE_TREE: &str = "432809ddefbc666d8dfe9ccde288eca0488bd8c7";
-const PRECEDING_COLLECTION: &str = "2028771d15c8efe87b50d2b6795315221953055d";
+const PRECEDING_COLLECTION: &str = "99e63a1d0c031b4c6d02e27fdc28b582a875bff2";
 const PRECEDING_COLLECTION_TREE: &str = "c27a460ab7cdcdd2072a90aa3275bc68e53b15c0";
 const PRECEDING_PLAYERBOTS_TREE: &str = "05aaf2452beb3c4e18073b29deb978482351fc91";
 const PRECEDING_PACKAGE_IDENTITY: &str =
@@ -192,11 +192,19 @@ fn active_auras(node: &Standalone, guid: &str, spell: u32) -> Vec<BTreeMap<Strin
     rows
 }
 
-fn node_evidence(node: &Standalone, case: &str) {
-    node_evidence_with_cooldowns(node, case, "game_global_cooldown");
-}
-
-fn node_evidence_with_cooldowns(node: &Standalone, case: &str, cooldown_table: &str) {
+fn node_evidence(node: &Standalone, case: &str, events: Option<&support::LiveEvents>) {
+    let (casts, cooldown_table, navigation) = match events {
+        Some(events) => (
+            events.rows(node),
+            "game_global_cooldown",
+            "game_navigation_cell",
+        ),
+        None => (
+            node.query_rows("SELECT * FROM game_spell_cast_event"),
+            "game_spell_cooldown",
+            "game_nav_chunk",
+        ),
+    };
     let core = support::core_root();
     let package = core.join("packages/playerbots");
     let mut package_digest = blake3::Hasher::new();
@@ -239,20 +247,19 @@ fn node_evidence_with_cooldowns(node: &Standalone, case: &str, cooldown_table: &
         "cooldowns": node.query_rows(&format!("SELECT * FROM {cooldown_table}")),
         "provisioning": node.query_rows("SELECT * FROM pkg_playerbots_provisioning"),
         "auras": node.query_rows("SELECT id, target_guid, caster_guid, spell_id, eff_kind, eff_p0 FROM game_aura"),
-        "casts": node.query_rows("SELECT * FROM game_spell_cast_event"),
+        "casts": casts,
         "actions": node.query_rows("SELECT * FROM pkg_playerbots_action"),
         "melee": node.query_rows("SELECT * FROM game_melee_attack"),
         "threat": node.query_rows("SELECT * FROM game_threat"),
         "splines": node.query_rows("SELECT * FROM game_creature_spline"),
-        "nav_chunks": node.query_rows("SELECT key, base_z, walk, obs FROM game_navigation_cell"),
+        "nav_chunks": node.query_rows(&format!("SELECT key, base_z, walk, obs FROM {navigation}")),
         "coverage_manifests": node.query_rows("SELECT * FROM game_vmap_nav_coverage_manifest"),
     });
     std::fs::write(path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
 }
 
 fn preceding_node_evidence(node: &Standalone, case: &str, preceding: &PrecedingRoles) {
-    // The PB-006 Wasm predates LyraCore#1055, which moved cooldowns to game_global_cooldown.
-    node_evidence_with_cooldowns(node, case, "game_spell_cooldown");
+    node_evidence(node, case, None);
     let path = support::log_dir().join(format!("{}-{case}.json", node.shard_name()));
     let mut record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -275,7 +282,7 @@ fn preceding_node_evidence(node: &Standalone, case: &str, preceding: &PrecedingR
 }
 
 fn evidence(fixture: &RolesFixture, case: &str) {
-    node_evidence(&fixture.node, case);
+    node_evidence(&fixture.node, case, Some(&fixture.casts));
 }
 
 fn fixture(name: &str, level: u32) -> RolesFixture {
@@ -283,8 +290,11 @@ fn fixture(name: &str, level: u32) -> RolesFixture {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
-    node_evidence(&node, "spawned");
+    let casts =
+        support::LiveEvents::subscribe(&node, "game_spell_cast_event_live", "caster_guid > 0");
+    node_evidence(&node, "spawned", Some(&casts));
     let mut rows = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
     rows.sort_by_key(|row| row["character_guid"].parse::<u64>().unwrap());
     let priest = rows
@@ -309,12 +319,12 @@ fn fixture(name: &str, level: u32) -> RolesFixture {
         "playerbots_fixture_roles_stage",
         &[&warrior, &priest, &mage, &leader],
     );
-    node_evidence(&node, "staged");
+    node_evidence(&node, "staged", Some(&casts));
     if level != 5 {
         for guid in [&warrior, &priest, &mage, &leader] {
             node.assert_call("debug_set_level", &[guid, &level.to_string()]);
         }
-        node_evidence(&node, &format!("level-{level}"));
+        node_evidence(&node, &format!("level-{level}"), Some(&casts));
     }
     let mut enemies: Vec<_> = node
         .query_rows(
@@ -328,9 +338,7 @@ fn fixture(name: &str, level: u32) -> RolesFixture {
     for guid in [&warrior, &priest, &mage] {
         node.assert_call("playerbots_fixture_provision_steps", &[guid, "32"]);
     }
-    node_evidence(&node, "provisioned");
-    let casts =
-        support::LiveEvents::subscribe(&node, "game_spell_cast_event_live", "caster_guid > 0");
+    node_evidence(&node, "provisioned", Some(&casts));
     RolesFixture {
         casts,
         node,
@@ -1391,7 +1399,9 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
     let customized_rotations = sorted_catalog(&customized, "pkg_playerbots_rotation");
     let customized_kit = sorted_catalog(&customized, "pkg_playerbots_kit");
 
-    defaults.publish_module();
+    support::upgrade_playerbots(&mut defaults, support::module_bytes());
+    let defaults_casts =
+        support::LiveEvents::subscribe(&defaults, "game_spell_cast_event_live", "caster_guid > 0");
     let migrated_runner = runner(&defaults, &guid);
     defaults.assert_call("playerbots_spawn", &["0", "1200", "1200", "50"]);
     defaults.assert_call("playerbots_fixture_provision_steps", &[&guid, "1"]);
@@ -1409,7 +1419,12 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
     let repeated_rotations = sorted_catalog(&defaults, "pkg_playerbots_rotation");
     let repeated_kit = sorted_catalog(&defaults, "pkg_playerbots_kit");
 
-    customized.publish_module();
+    support::upgrade_playerbots(&mut customized, support::module_bytes());
+    let customized_casts = support::LiveEvents::subscribe(
+        &customized,
+        "game_spell_cast_event_live",
+        "caster_guid > 0",
+    );
     customized.assert_call("playerbots_spawn", &["0", "1200", "1200", "50"]);
     let preserved_rotations = sorted_catalog(&customized, "pkg_playerbots_rotation");
     let preserved_kit = sorted_catalog(&customized, "pkg_playerbots_kit");
@@ -1417,8 +1432,16 @@ fn playerbots_populated_pb006_state_upgrades_roles_without_replacing_operator_ca
         .query_rows("SELECT spell_level, range_yd FROM game_spell WHERE spell_id = 355")[0]
         .clone();
 
-    node_evidence(&defaults, "pb006-default-migration-current");
-    node_evidence(&customized, "pb006-custom-migration-current");
+    node_evidence(
+        &defaults,
+        "pb006-default-migration-current",
+        Some(&defaults_casts),
+    );
+    node_evidence(
+        &customized,
+        "pb006-custom-migration-current",
+        Some(&customized_casts),
+    );
     let path = support::log_dir().join(format!(
         "{}-pb006-populated-migration.json",
         defaults.shard_name()

@@ -165,6 +165,7 @@ fn a_personality_script_decides_for_a_bot_and_a_broken_one_leaves_it_on_its_row(
     standalone.publish_module();
     standalone.assert_call("claim_operator", &[]);
     standalone.assert_call("install_guid_range", &[GUID_BASE]);
+    support::install_caster_starts(&standalone);
     standalone.assert_call(
         "playerbots_spawn_role",
         &["1", SPAWN_AT.0, SPAWN_AT.1, SPAWN_AT.2, ROLE_DPS],

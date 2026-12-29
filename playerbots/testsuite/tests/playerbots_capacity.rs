@@ -372,6 +372,7 @@ fn prepare_travel(count: usize) -> Standalone {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     for key in ["decision_timing", "decision_profile"] {
         node.assert_call(
@@ -522,7 +523,7 @@ fn playerbots_capacity_upgrade_preserves_pending_movement() {
     assert_eq!(before.len(), 1);
     assert!(!before[0].contains_key("path_pending"));
     let characters = node.query_rows("SELECT guid, name FROM game_character");
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let after = node.query_rows(&query);
     assert_eq!(after.len(), 1);
     for (field, value) in &before[0] {

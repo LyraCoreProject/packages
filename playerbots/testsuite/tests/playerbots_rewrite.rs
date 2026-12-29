@@ -82,6 +82,7 @@ fn fixture_role(name: &str, count: &str, role: &str) -> (Standalone, Vec<String>
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_role",
         &[count, "1200", "1200", "50", role],
@@ -225,6 +226,8 @@ fn playerbots_an_accepted_attack_without_a_hit_does_not_clear_quest_stall() {
         &[bot, "false"],
     );
     node.assert_call("debug_set_nav_enabled", &["true"]);
+    // Melee swings can land through the wall. Keep attacks armed without resolving a hit.
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_fixture_blocked_quest", &[bot]);
     poll_until(POLL_TIMEOUT, || {
         !node
@@ -410,6 +413,7 @@ fn playerbots_an_admitted_sessionless_attack_faces_its_exact_target_before_swing
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
 
     let mut bots = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
@@ -1063,6 +1067,7 @@ fn playerbots_return_home_progress_survives_an_optional_grind_read_limit() {
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_load_stage", &["100", "1"]);
 

@@ -17,41 +17,14 @@ const CHEST_ENTRY: u32 = 161_557;
 const CHEST_GAMEOBJECT: u64 = (0xF110u64 << 48) | CHEST_ENTRY as u64;
 const CHEST_GAMEOBJECT_ALTERNATIVE: u64 = CHEST_GAMEOBJECT + 1;
 
-fn stage_quest_geometry(node: &Standalone) {
-    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
-    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    support::replace_navigation_rows(node, &rows.join(";"));
-    node.assert_call("debug_set_nav_enabled", &["true"]);
-}
-
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let rows =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(rows.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(rows[0]["family"], "weather_seed");
-    assert_eq!(rows[0]["source_sha"], "");
-    assert_eq!(rows[0]["file_hash"], "");
-    assert_eq!(rows[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-}
-
 fn fixture(name: &str, class: u8, role: u8, named: bool) -> (Standalone, String) {
     let mut node = Standalone::start(name);
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::install_caster_starts(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &[
@@ -2022,10 +1995,10 @@ fn playerbots_completed_quest_effect_clock_requires_reward_eligible_damage() {
 fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
     let mut node = Standalone::start("playerbots-quest-loop-fallback-dispersion");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["25", "1200", "1200", "50", "1", "0"],
@@ -2163,10 +2136,10 @@ fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
 fn playerbots_grind_reuses_only_a_reward_eligible_target() {
     let mut node = Standalone::start("playerbots-grind-productive-target");
     node.publish_module();
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", "1", "0"],
@@ -2985,10 +2958,10 @@ fn playerbots_populated_pb004_quest_objective_and_runner_upgrade_in_place() {
     );
     let mut node = Standalone::start("playerbots-quest-loop-pb004-migration");
     node.publish_module_bytes(&preceding.wasm);
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_preceding_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_preceding_quest_geometry(&node);
     node.assert_call("playerbots_spawn_role", &["1", "1200", "1200", "50", "0"]);
     let guid = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot")[0]
         ["character_guid"]
@@ -3076,7 +3049,7 @@ fn playerbots_populated_pb004_quest_objective_and_runner_upgrade_in_place() {
     assert_eq!(first_quest_count(&quest(&node, &guid, 7).unwrap()), 0);
     assert!(!rewarded(&node, &guid, 7));
 
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let upgraded_runner = query_one(
         &node,
         &format!("SELECT * FROM pkg_playerbots_runner WHERE character_guid = {guid}"),

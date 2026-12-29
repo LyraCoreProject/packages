@@ -208,14 +208,7 @@ fn point(value: &str) -> Option<(f32, f32)> {
 }
 
 fn prepare_open(node: &Standalone) -> String {
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1);
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_initial_imports(node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
@@ -758,9 +751,10 @@ fn playerbots_recovery_defers_a_moving_leader_and_allows_a_real_self_heal() {
     let mut node = Standalone::start("playerbots-recovery-companion");
     node.publish_module();
     record_inputs(&node);
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call(
         "playerbots_spawn_class_role",
@@ -1086,9 +1080,10 @@ fn playerbots_recovery_retains_a_partial_route_that_first_moves_away_from_the_le
     let mut node = Standalone::start("playerbots-recovery-partial");
     node.publish_module();
     record_inputs(&node);
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call(
         "playerbots_spawn_class_role",
@@ -1549,7 +1544,7 @@ fn playerbots_recovery_records_a_controlled_quest_while_survival_takes_priority(
     node.publish_module();
     record_inputs(&node);
     let guid = prepare(&node);
-    stage_quest_geometry(&node);
+    support::stage_quest_geometry(&node);
     node.assert_call("playerbots_fixture_position", &[&guid, "1340"]);
     node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
     let approach = snapshot(&node, &guid, Duration::ZERO);
@@ -1728,21 +1723,6 @@ fn playerbots_recovery_replaces_a_recovery_leg_when_the_quest_fight_changes() {
     );
 }
 
-fn stage_quest_geometry(node: &Standalone) {
-    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
-    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
-    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    support::replace_navigation_rows(node, &rows.join(";"));
-    node.assert_call("debug_set_nav_enabled", &["true"]);
-}
-
 #[test]
 #[ignore = "requires merged PB-007 Wasm, SpacetimeDB, and the playerbots Package"]
 fn playerbots_recovery_upgrades_a_retained_quest_and_owned_cast_without_resetting_them() {
@@ -1753,17 +1733,10 @@ fn playerbots_recovery_upgrades_a_retained_quest_and_owned_cast_without_resettin
     );
     let mut node = Standalone::start("playerbots-recovery-pb007-migration");
     node.publish_module_bytes(&preceding.wasm);
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1);
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_preceding_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    stage_quest_geometry(&node);
+    support::stage_preceding_quest_geometry(&node);
     node.assert_call("playerbots_spawn_role", &["1", "1200", "1200", "50", "0"]);
     let guid =
         row(&node, "SELECT character_guid FROM pkg_playerbots_bot")["character_guid"].clone();
@@ -1848,7 +1821,7 @@ fn playerbots_recovery_upgrades_a_retained_quest_and_owned_cast_without_resettin
         .as_str()
         .unwrap()
         .contains("spell = 5090100"));
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     record_inputs(&node);
     let after = capture(&node, &guid);
     let navigation = node.query_rows("SELECT * FROM game_navigation_revision");

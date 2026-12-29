@@ -239,6 +239,7 @@ fn playerbots_recovery_counts_owned_casting_position_progress_for_the_same_heal(
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn_role", &["3", "1200", "1200", "50", "1"]);
     node.assert_call("playerbots_fixture_prepare", &[]);
     let mut bots: Vec<_> = node
