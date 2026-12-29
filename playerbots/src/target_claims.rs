@@ -4,8 +4,9 @@ use super::decision::Reason;
 use super::pkg_playerbots_bot;
 use super::recovery::Work;
 use super::runner::{pkg_playerbots_runner, Controller, PlayerbotsRunner, RunnerOutcome};
-use crate::tables::{game_group_member, game_world_entity};
-use spacetimedb::ReducerContext;
+use crate::actor::movement::{inputs, NavigationInputs};
+use crate::tables::{game_group_member, game_world_entity, WorldEntity};
+use spacetimedb::{ReducerContext, Table};
 
 const OWNER_LIMIT: usize = 16;
 const BACKFILL_LIMIT: usize = 16;
@@ -42,9 +43,16 @@ fn grouped(ctx: &ReducerContext, guid: u64) -> bool {
         .is_some()
 }
 
-/// Derive the indexed target from current authority and retained work. Stale index values never
-/// grant a claim: selection calls this again before treating a matching row as an owner.
+/// Revalidate authority and retained work before using the indexed claim.
 pub(super) fn selected(ctx: &ReducerContext, state: &PlayerbotsRunner) -> Option<u64> {
+    selected_for(ctx, state, None)
+}
+
+fn selected_for(
+    ctx: &ReducerContext,
+    state: &PlayerbotsRunner,
+    candidate: Option<(&WorldEntity, &TargetClaims)>,
+) -> Option<u64> {
     if state.transfer_checkpoint.is_some()
         || !matches!(
             state.last_outcome,
@@ -78,15 +86,22 @@ pub(super) fn selected(ctx: &ReducerContext, state: &PlayerbotsRunner) -> Option
         .by_character()
         .filter(state.character_guid)
         .next()?;
-    if bot.controller != Controller::Cohort || grouped(ctx, state.character_guid) {
+    if bot.controller != Controller::Cohort
+        || (candidate.is_none_or(|(_, claims)| claims.has_groups)
+            && grouped(ctx, state.character_guid))
+    {
         return None;
     }
-    let owner = ctx
-        .db
-        .game_world_entity()
-        .guid()
-        .find(state.character_guid)?;
-    let creature = ctx.db.game_world_entity().guid().find(target)?;
+    let owner = crate::actor::live_entity(ctx, state.character_guid).ok()?;
+    let stored;
+    let creature = match candidate {
+        Some((unit, _)) if unit.guid == target => unit,
+        Some(_) => return None,
+        None => {
+            stored = ctx.db.game_world_entity().guid().find(target)?;
+            &stored
+        }
+    };
     (!owner.dead
         && owner.health > 0
         && !creature.dead
@@ -94,7 +109,11 @@ pub(super) fn selected(ctx: &ReducerContext, state: &PlayerbotsRunner) -> Option
         && (owner.map_id, owner.instance_id) == (creature.map_id, creature.instance_id)
         && (attempt.destination.map_id, attempt.destination.instance_id)
             == (owner.map_id, owner.instance_id)
-        && attempt.geometry == crate::actor::movement::inputs(ctx, owner.map_id))
+        && attempt.geometry
+            == candidate.map_or_else(
+                || inputs(ctx, owner.map_id),
+                |(_, claims)| claims.geometry(ctx, owner.map_id),
+            ))
     .then_some(target)
 }
 
@@ -102,17 +121,22 @@ pub(super) fn selected(ctx: &ReducerContext, state: &PlayerbotsRunner) -> Option
 pub(super) struct TargetClaims {
     character_guid: u64,
     grouped: bool,
+    has_groups: bool,
+    geometry: std::cell::Cell<Option<(u32, NavigationInputs)>>,
     own_target: Option<u64>,
     backfill_pending: bool,
 }
 
 impl TargetClaims {
     pub(super) fn read(ctx: &ReducerContext, character_guid: u64) -> Self {
-        let grouped = grouped(ctx, character_guid);
+        let has_groups = ctx.db.game_group_member().count() != 0;
+        let grouped = has_groups && grouped(ctx, character_guid);
         let rows = ctx.db.pkg_playerbots_runner();
         Self {
             character_guid,
             grouped,
+            has_groups,
+            geometry: std::cell::Cell::new(None),
             own_target: if grouped {
                 None
             } else {
@@ -124,7 +148,23 @@ impl TargetClaims {
         }
     }
 
-    pub(super) fn availability(&self, ctx: &ReducerContext, target: u64) -> Availability {
+    fn geometry(&self, ctx: &ReducerContext, map: u32) -> NavigationInputs {
+        if let Some((id, geometry)) = self.geometry.get() {
+            if id == map {
+                return geometry;
+            }
+        }
+        let geometry = inputs(ctx, map);
+        self.geometry.set(Some((map, geometry)));
+        geometry
+    }
+
+    pub(super) fn availability(
+        &self,
+        ctx: &ReducerContext,
+        creature: &WorldEntity,
+    ) -> Availability {
+        let target = creature.guid;
         // A retained approach does not yield to a later defensive engagement or stale competing row.
         if self.grouped || self.own_target == Some(target) {
             return Availability::Available;
@@ -142,7 +182,8 @@ impl TargetClaims {
             if index == OWNER_LIMIT {
                 return Availability::ReadLimit;
             }
-            if state.character_guid != self.character_guid && selected(ctx, &state) == Some(target)
+            if state.character_guid != self.character_guid
+                && selected_for(ctx, &state, Some((creature, self))) == Some(target)
             {
                 return Availability::Claimed;
             }

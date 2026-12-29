@@ -773,6 +773,7 @@ crate::game_hook!(on_shard_start, fn playerbots_shard_started(ctx, _payload) {
 struct Batch {
     catalog: super::quest_catalog::Catalog,
     kits: super::provisioning::Kits,
+    grind: super::quest_loop::GrindTargets,
     #[cfg(feature = "debug_reducers")]
     timing: std::cell::OnceCell<bool>,
     #[cfg(feature = "debug_reducers")]
@@ -1968,6 +1969,7 @@ fn run(
     {
         Some(super::quest_loop::grind_target(
             ctx,
+            &mut batch.grind,
             bot,
             &me,
             previous_grind_target,

@@ -179,7 +179,8 @@ pub fn playerbots_fixture_solo_target_claim(
             rows.character_guid().update(state);
             let me = crate::actor::live_entity(ctx, other)?;
             if !matches!(
-                TargetClaims::read(ctx, me.guid).availability(ctx, target),
+                TargetClaims::read(ctx, me.guid)
+                    .availability(ctx, &crate::actor::live_entity(ctx, target)?),
                 Availability::ReadLimit
             ) {
                 return Err("new claims were allowed before backfill".into());
@@ -227,7 +228,8 @@ pub fn playerbots_fixture_solo_target_claim(
                     rows.character_guid().update(state);
                     let rows_on_target = index + 1;
                     match (
-                        TargetClaims::read(ctx, other).availability(ctx, crowded),
+                        TargetClaims::read(ctx, other)
+                            .availability(ctx, &crate::actor::live_entity(ctx, crowded)?),
                         rows_on_target,
                     ) {
                         (Availability::Available, 1..=16) | (Availability::ReadLimit, 17) => {}

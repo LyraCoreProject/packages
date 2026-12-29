@@ -124,24 +124,6 @@ fn unit_distance_sq(
     crate::actor::position(ctx, unit).dist_sq(&me)
 }
 
-/// `units` nearest first, ties by guid.
-fn nearest_first(
-    ctx: &ReducerContext,
-    me: crate::actor::Position,
-    units: Vec<crate::tables::WorldEntity>,
-) -> Vec<crate::tables::WorldEntity> {
-    let mut keyed: Vec<_> = units
-        .into_iter()
-        .map(|unit| (unit_distance_sq(ctx, me, &unit), unit))
-        .collect();
-    keyed.sort_by(|(left_distance, left), (right_distance, right)| {
-        left_distance
-            .total_cmp(right_distance)
-            .then_with(|| left.guid.cmp(&right.guid))
-    });
-    keyed.into_iter().map(|(_, unit)| unit).collect()
-}
-
 fn live_giver(
     ctx: &ReducerContext,
     me: &crate::tables::WorldEntity,
@@ -175,40 +157,47 @@ fn search_entities(
     me: &crate::tables::WorldEntity,
     dead: bool,
     mut wanted: impl FnMut(&crate::tables::WorldEntity) -> bool,
+    in_reach: impl Fn(crate::actor::Position) -> bool,
 ) -> EntitySearch {
+    use lyracore_shared::spatial::{covering_cell_box, grid_cell_id};
+
     let me_at = crate::actor::position(ctx, me);
-    let (gx0, gx1, gy0, gy1) =
-        lyracore_shared::spatial::covering_cell_box(me_at.x, me_at.y, SEARCH_RADIUS_YD);
+    let (gx0, gx1, gy0, gy1) = covering_cell_box(me_at.x, me_at.y, SEARCH_RADIUS_YD);
     let entities = ctx.db.game_world_entity();
     let mut scanned = 0usize;
     let mut found = Vec::new();
-    for gx in gx0..=gx1 {
-        for gy in gy0..=gy1 {
-            let cell = lyracore_shared::spatial::grid_cell_id(gx, gy);
+    let mut exhausted = false;
+    'search: for gx in gx0..=gx1 {
+        // The index packs y as unsigned. Keep signed row order at the scan limit.
+        for (low, high) in [(gy0, gy1.min(-1)), (gy0.max(0), gy1)] {
+            if low > high {
+                continue;
+            }
+            let cells = grid_cell_id(gx, low)..=grid_cell_id(gx, high);
             for entity in entities
                 .by_cell()
-                .filter((me.map_id, me.instance_id, cell))
+                .filter((me.map_id, me.instance_id, cells))
                 .filter(|entity| entity.entry >= 1)
             {
                 if scanned == RAW_ENTITY_LIMIT {
-                    return EntitySearch {
-                        rows: found,
-                        exhausted: true,
-                    };
+                    exhausted = true;
+                    break 'search;
                 }
                 scanned += 1;
-                if entity.dead == dead
-                    && wanted(&entity)
-                    && unit_distance_sq(ctx, me_at, &entity) <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD
-                {
-                    found.push(entity);
+                if entity.dead == dead && wanted(&entity) {
+                    let at = crate::actor::position(ctx, &entity);
+                    let distance = at.dist_sq(&me_at);
+                    if in_reach(at) && distance <= SEARCH_RADIUS_YD * SEARCH_RADIUS_YD {
+                        found.push((distance, entity));
+                    }
                 }
             }
         }
     }
+    found.sort_by(|(a, left), (b, right)| a.total_cmp(b).then_with(|| left.guid.cmp(&right.guid)));
     EntitySearch {
-        rows: found,
-        exhausted: false,
+        rows: found.into_iter().map(|(_, entity)| entity).collect(),
+        exhausted,
     }
 }
 
@@ -218,7 +207,7 @@ pub(super) fn live_creature_target(
     entry: u32,
     eligible_work: impl Fn(u64) -> bool,
 ) -> LiveCreatureTarget {
-    let search = search_entities(ctx, me, false, |target| target.entry == entry);
+    let search = search_entities(ctx, me, false, |target| target.entry == entry, |_| true);
     select_live_target(
         ctx,
         me,
@@ -248,8 +237,12 @@ fn preferred_creature(
     })
 }
 
+// After checking life and ownership, grinding depends only on both levels and the template.
+pub(super) type GrindTargets = std::collections::BTreeMap<(u32, u32, u32), bool>;
+
 pub(super) fn grind_target(
     ctx: &ReducerContext,
+    worthwhile: &mut GrindTargets,
     bot: &PlayerbotsBot,
     me: &crate::tables::WorldEntity,
     preferred: Option<u64>,
@@ -259,11 +252,19 @@ pub(super) fn grind_target(
         return LiveCreatureTarget::Missing;
     }
     let leash_sq = super::goals::QUEST_LEASH_YD * super::goals::QUEST_LEASH_YD;
-    let search = search_entities(ctx, me, false, |target| {
-        let at = crate::actor::position(ctx, target);
-        (at.x - bot.home_x).powi(2) + (at.y - bot.home_y).powi(2) <= leash_sq
-            && super::goals::grind_target_is_worthwhile(ctx, me, target)
-    });
+    let search = search_entities(
+        ctx,
+        me,
+        false,
+        |target| {
+            !target.is_player()
+                && target.owner_guid == 0
+                && *worthwhile
+                    .entry((me.level, target.entry, target.level))
+                    .or_insert_with(|| super::goals::grind_target_is_worthwhile(ctx, me, target))
+        },
+        |at| (at.x - bot.home_x).powi(2) + (at.y - bot.home_y).powi(2) <= leash_sq,
+    );
     select_live_target(
         ctx,
         me,
@@ -282,42 +283,42 @@ fn select_live_target(
     salt: Option<u64>,
     preferred: Option<u64>,
 ) -> LiveCreatureTarget {
+    use super::target_claims::Availability;
+    use crate::actor::LiveLootTagEligibility as Tag;
+
     let claims = super::target_claims::TargetClaims::read(ctx, me.guid);
+    let attackable = |guid| {
+        crate::actor::attack_target_gate(ctx, me, guid)
+            .ok()
+            .map(|_| crate::actor::live_loot_tag_eligibility(ctx, guid, me.guid))
+    };
+    let mut blocked = Vec::new();
     let mut deferred = false;
     let mut read_limited = false;
-    let eligible: Vec<_> = search
-        .rows
-        .into_iter()
-        .filter(|target| crate::actor::attack_target_gate(ctx, me, target.guid).is_ok())
-        .filter(|target| {
-            match crate::actor::live_loot_tag_eligibility(ctx, target.guid, me.guid) {
-                crate::actor::LiveLootTagEligibility::Available => {}
-                crate::actor::LiveLootTagEligibility::Foreign => return false,
-                crate::actor::LiveLootTagEligibility::ReadLimit => {
-                    read_limited = true;
-                    return false;
-                }
+    let eligible = search.rows.into_iter().filter(|target| {
+        match claims.availability(ctx, target) {
+            Availability::Available => {}
+            reason => {
+                blocked.push((target.guid, reason));
+                return false;
             }
-            match claims.availability(ctx, target.guid) {
-                super::target_claims::Availability::Available => {}
-                super::target_claims::Availability::Claimed => {
-                    deferred = true;
-                    return false;
-                }
-                super::target_claims::Availability::ReadLimit => {
-                    read_limited = true;
-                    return false;
-                }
+        }
+        match attackable(target.guid) {
+            Some(Tag::Available) => {
+                let eligible = eligible_work(target.guid);
+                deferred |= !eligible;
+                eligible
             }
-            let eligible = eligible_work(target.guid);
-            deferred |= !eligible;
-            eligible
-        })
-        .collect();
-    let eligible = nearest_first(ctx, crate::actor::position(ctx, me), eligible);
+            Some(Tag::ReadLimit) => {
+                read_limited = true;
+                false
+            }
+            Some(Tag::Foreign) | None => false,
+        }
+    });
     let mut controlled = false;
     let mut found = Vec::new();
-    for (index, target) in eligible.into_iter().enumerate() {
+    for (index, target) in eligible.enumerate() {
         if index == CONTROL_TARGET_LIMIT {
             if found.is_empty() {
                 return LiveCreatureTarget::ReadLimit;
@@ -346,6 +347,17 @@ fn select_live_target(
             .and_then(|salt| super::goals::pick_index(salt, found.len()))
             .unwrap_or(0);
         return LiveCreatureTarget::Found(found.swap_remove(index));
+    }
+    // A claim only affects the wait reason if we have no target and could otherwise attack.
+    for (guid, reason) in blocked {
+        match attackable(guid) {
+            Some(Tag::Available) if matches!(reason, Availability::ReadLimit) => {
+                return LiveCreatureTarget::ReadLimit
+            }
+            Some(Tag::Available) => deferred = true,
+            Some(Tag::ReadLimit) => return LiveCreatureTarget::ReadLimit,
+            Some(Tag::Foreign) | None => {}
+        }
     }
     if search.exhausted || read_limited {
         LiveCreatureTarget::ReadLimit
@@ -379,11 +391,17 @@ fn entitled_corpse(
     source_entry: u32,
     item_entry: u32,
 ) -> Search<(u64, u8)> {
-    let search = search_entities(ctx, me, true, |target| target.entry == source_entry);
+    let search = search_entities(
+        ctx,
+        me,
+        true,
+        |target| target.entry == source_entry,
+        |_| true,
+    );
     if search.rows.is_empty() && !search.exhausted {
         return Search::Missing;
     }
-    let corpses = nearest_first(ctx, crate::actor::position(ctx, me), search.rows);
+    let corpses = search.rows;
     let inconclusive = search.exhausted || corpses.len() > CORPSE_LIMIT;
     for corpse in corpses.into_iter().take(CORPSE_LIMIT) {
         if crate::actor::corpse_access(ctx, me.guid, corpse.guid).is_err() {
