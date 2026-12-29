@@ -60,7 +60,10 @@ fn spawn_frozen_foreign_bot(node: &Standalone, subject: &str, x: &str, y: &str) 
         .map(|row| row["character_guid"].clone())
         .find(|guid| guid != subject)
         .expect("foreign bot is absent");
-    node.assert_call("playerbots_fixture_freeze", &[&foreign]);
+    node.assert_call(
+        "playerbots_select_controller",
+        &[&foreign, r#"{"frozen":[]}"#],
+    );
     foreign
 }
 

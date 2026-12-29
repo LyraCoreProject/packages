@@ -1042,6 +1042,8 @@ fn selected_quest_giver_objective(name: &str) -> (Standalone, String) {
     let bot = bot_for_class(&bots, "1");
     node.assert_call("playerbots_quest_fixture_admit_accept", &[bot, "7"]);
     node.assert_call("playerbots_fixture_runner_stage", &[bot, "false"]);
+    // A melee hit would reset the exhausted recovery attempt.
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[bot]);
     node.assert_call("playerbots_fixture_position", &[CREATURE_823, "1240"]);
     assert!(support::poll_until(support::POLL_TIMEOUT, || {
@@ -1245,6 +1247,11 @@ fn playerbots_missing_quest_target_retry_keeps_a_queued_return_home() {
 fn playerbots_missing_quest_target_retry_reconsiders_an_expired_home_objective() {
     let (node, bot) = returning_home_after_missing_quest_target("playerbots-quest-expired-home");
     node.clear_schedule("game_creature_move_schedule");
+    // The live position still advances along the spline after scheduled ticks stop.
+    node.assert_sql(&format!(
+        "UPDATE game_creature_spline SET start_micros = {} WHERE guid = {bot}",
+        i64::MAX
+    ));
     node.assert_call("playerbots_fixture_runner_pass_once", &[&bot]);
     retry_quest_during_return_home(&node, &bot);
     node.assert_call("playerbots_fixture_runner_expire_objective", &[&bot]);
