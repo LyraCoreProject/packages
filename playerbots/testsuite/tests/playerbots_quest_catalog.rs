@@ -1392,7 +1392,12 @@ fn playerbots_held_unsupported_quest_selects_supported_work_without_reaccepting(
             ))[0]["quest_entry"],
             "3905"
         );
-        let held_before = quest(&node, bot, 3905);
+        let mut expected_held = quest(&node, bot, 3905);
+        assert_eq!(expected_held["counts"], "1");
+        // Banking preserves delivery credit. Destroying the item removes it.
+        if banked == "false" {
+            expected_held.insert("counts".into(), "0".into());
+        }
         node.assert_call(
             "playerbots_quest_fixture_lose_provided_item",
             &[bot, banked],
@@ -1400,7 +1405,7 @@ fn playerbots_held_unsupported_quest_selects_supported_work_without_reaccepting(
         node.assert_call("playerbots_fixture_runner_select_cohort", &[bot]);
         node.assert_call("playerbots_fixture_runner_pass_once", &[bot]);
         record(&node, &format!("provided-item-loss-class-{class}"));
-        assert_eq!(quest(&node, bot, 3905), held_before);
+        assert_eq!(quest(&node, bot, 3905), expected_held);
         let admission = node.query_rows(&format!(
             "SELECT selected_quest, state, missing_capability, detail, observed_micros, wait_until_micros FROM pkg_playerbots_quest_admission WHERE character_guid = {bot}"
         ));

@@ -281,6 +281,11 @@ fn playerbots_recovery_counts_owned_casting_position_progress_for_the_same_heal(
     let start_position = position(&node, priest);
     let ally_position = position(&node, ally);
     let blocker_position = position(&node, &blocker);
+    // Hold passive regeneration while measuring progress toward the out-of-range heal.
+    node.assert_sql(&format!(
+        "UPDATE game_character_regeneration SET next_tick_ms = {} WHERE character_guid = {ally}",
+        u64::MAX
+    ));
     let ally_start_health = row(
         &node,
         &format!("SELECT health FROM game_world_entity WHERE guid = {ally}"),

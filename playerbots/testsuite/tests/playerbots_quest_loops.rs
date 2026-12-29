@@ -64,6 +64,18 @@ fn spawn_frozen_foreign_bot(node: &Standalone, subject: &str, x: &str, y: &str) 
     foreign
 }
 
+fn tag_for_solo_character(node: &Standalone, creature_guid: u64, character_guid: &str) {
+    // A damaging hit earns the tap. Give one-health targets room to survive it.
+    node.assert_sql(&format!(
+        "UPDATE game_world_entity SET health = 2, max_health = 2 WHERE guid = {creature_guid} AND health = 1 AND max_health = 1"
+    ));
+    node.assert_call(
+        "debug_apply_damage",
+        &[&creature_guid.to_string(), "1", character_guid],
+    );
+    assert_solo_loot_tag(node, creature_guid, character_guid);
+}
+
 fn assert_solo_loot_tag(node: &Standalone, creature_guid: u64, character_guid: &str) {
     let tag = query_one(
         node,
@@ -75,8 +87,23 @@ fn assert_solo_loot_tag(node: &Standalone, creature_guid: u64, character_guid: &
     let members = node.query_rows(&format!(
         "SELECT character_guid FROM game_creature_quest_tap_member WHERE creature_guid = {creature_guid}"
     ));
-    assert_eq!(members.len(), 1, "{members:?}");
-    assert_eq!(members[0]["character_guid"], character_guid);
+    // Core derives recipients from the tagger's current party instead of storing members.
+    assert!(members.is_empty(), "{members:?}");
+    assert!(node
+        .query_rows(&format!(
+            "SELECT group_id FROM game_group_member WHERE character_guid = {character_guid}"
+        ))
+        .is_empty());
+    let target = query_one(
+        node,
+        &format!("SELECT dead, dynamic_flags FROM game_world_entity WHERE guid = {creature_guid}"),
+    );
+    assert_eq!(target["dead"], "false");
+    assert_ne!(
+        target["dynamic_flags"].parse::<u32>().unwrap()
+            & lyracore_shared::constants::unit_dynamic_flags::TAPPED,
+        0,
+    );
     assert!(node
         .query_rows(&format!(
             "SELECT group_id FROM game_creature_loot_tag_group WHERE creature_guid = {creature_guid}"
@@ -1362,11 +1389,7 @@ fn playerbots_quest_uses_a_reward_eligible_target_and_retains_productive_work() 
         "playerbots_select_controller",
         &[&guid, "{\"recordOnly\":[]}"],
     );
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     node.assert_call("playerbots_quest_fixture_admit_accept", &[&guid, "7"]);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[&guid]);
 
@@ -1411,11 +1434,7 @@ fn playerbots_quest_uses_a_reward_eligible_target_and_retains_productive_work() 
     );
     assert!(respawned["recovery"].contains(&format!("active = (some = (fight = {alternative}))")));
 
-    node.assert_call(
-        "debug_add_threat",
-        &[&alternative.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, alternative, &foreign);
+    tag_for_solo_character(&node, alternative, &foreign);
     node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
     let switched = query_one(
         &node,
@@ -1892,11 +1911,7 @@ fn playerbots_completed_quest_effect_clock_requires_reward_eligible_damage() {
         &format!("SELECT x, y FROM game_world_entity WHERE guid = {CREATURE_6}"),
     );
     let foreign = spawn_frozen_foreign_bot(&node, &guid, &target["x"], &target["y"]);
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     node.assert_call("playerbots_fixture_runner_select_cohort", &[&guid]);
     node.assert_call(
         "playerbots_fixture_runner_stage_completed_quest_fight",
@@ -2035,11 +2050,7 @@ fn playerbots_quest_fallback_distributes_an_ungrouped_population() {
         "playerbots_quest_loop_fixture_prepare_dispersion",
         &[&foreign],
     );
-    node.assert_call(
-        "debug_add_threat",
-        &[&CREATURE_6.to_string(), &foreign, "1"],
-    );
-    assert_solo_loot_tag(&node, CREATURE_6, &foreign);
+    tag_for_solo_character(&node, CREATURE_6, &foreign);
     assert!(node
         .query_rows("SELECT * FROM game_group_member")
         .is_empty());
@@ -2243,8 +2254,7 @@ fn playerbots_grind_reuses_only_a_reward_eligible_target() {
         );
     }
     record_declared_targets(&node, "grind-productive-target-active", &targets);
-    node.assert_call("debug_add_threat", &[&target.to_string(), &foreign, "1"]);
-    assert_solo_loot_tag(&node, target, &foreign);
+    tag_for_solo_character(&node, target, &foreign);
     node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
     let switched = query_one(
         &node,
@@ -2715,7 +2725,7 @@ fn playerbots_retained_creature_source_survives_a_raw_read_limit_through_loot() 
         item_count(&node, &guid, 750) == 8
             || (rewarded(&node, &guid, 33) && turnin_count(&node, &guid, 33) == 1)
     );
-    assert_eq!(first_quest_count(&quest(&node, &guid, 33).unwrap()), 0);
+    assert_eq!(first_quest_count(&quest(&node, &guid, 33).unwrap()), 8);
     let final_runner = query_one(
         &node,
         &format!(

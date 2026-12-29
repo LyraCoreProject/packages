@@ -128,6 +128,8 @@ fn playerbots_teleport_cancels_the_previous_movement_destination() {
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
     let (node, bot, _) = moving_relocation_fixture("playerbots-teleport-ghost");
+    support::stage_quest_graveyard_area(&node);
+    node.assert_sql("UPDATE game_graveyard SET x = 1180, y = 1200, z = 50 WHERE id = 105");
     select(&node, &bot, "frozen");
     let stopped = node.query_rows(&format!(
         "SELECT dur_ms, spline_id FROM game_creature_spline WHERE guid = {bot}"
@@ -150,6 +152,7 @@ fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
         0
     );
     assert_ne!(released["x"], dead["x"]);
+    assert_eq!(released["x"], "1180");
     assert_relocation_stop(&node, &bot, &released, previous_id);
 
     node.assert_call("debug_arm_instance_tick", &["0", "500"]);
@@ -185,13 +188,16 @@ fn playerbots_teleport_to_the_graveyard_keeps_a_stopped_ghost_there() {
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_teleport_replaces_a_movement_legs_partition_before_departure() {
     let (node, bot, previous_id) = moving_relocation_fixture("playerbots-teleport-partition");
-    relocation_state(&node, &bot, "before-departure");
+    let before = relocation_state(&node, &bot, "before-departure");
+    assert_eq!(before["map_id"], "0");
     node.assert_call("debug_teleport", &[&bot, "1", "1300", "1250", "50", "0"]);
+    // Sessionless Characters arrive immediately. No body remains in the old partition.
     assert!(node
         .query_rows(&format!(
-            "SELECT guid FROM game_world_entity WHERE guid = {bot}"
+            "SELECT guid FROM game_world_entity WHERE guid = {bot} AND map_id = 0"
         ))
         .is_empty());
+    let arrived = relocation_state(&node, &bot, "after-arrival");
     let mut destination = node.query_rows(&format!(
         "SELECT map_id, pending_instance_id, x, y, z FROM game_character WHERE guid = {bot}"
     ))[0]
@@ -200,6 +206,9 @@ fn playerbots_teleport_replaces_a_movement_legs_partition_before_departure() {
         "instance_id".into(),
         destination["pending_instance_id"].clone(),
     );
+    for field in ["map_id", "instance_id", "x", "y", "z"] {
+        assert_eq!(arrived[field], destination[field], "{field}");
+    }
     assert_eq!(destination["map_id"], "1");
     assert_eq!(destination["x"].parse::<f32>().unwrap(), 1300.0);
     assert_eq!(destination["y"].parse::<f32>().unwrap(), 1250.0);
