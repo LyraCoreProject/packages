@@ -556,6 +556,15 @@ impl PlayerbotsRunner {
         self.last_outcome = RunnerOutcome::Refused(reason);
     }
 
+    pub(super) fn range_retry(&self) -> Option<decision::CandidateId> {
+        let retry = self.retry_candidate?;
+        (retry.reason == Reason::Quest
+            && retry.objective == self.objective_sequence
+            && self.failures.last()?.reason
+                == Failure::ActionRefused(crate::actor::ActionRefusalKind::OutOfRange))
+        .then_some(retry)
+    }
+
     fn refusal_retry_at(&mut self, reason: Failure, now: i64) -> i64 {
         if let Some(retry_at) = self
             .failures
@@ -2312,7 +2321,7 @@ fn run(
                         &mut rotation,
                         &me,
                         plan,
-                        state.objective_sequence,
+                        &state,
                         !at_destination,
                         travel_action.clone(),
                     ) {
@@ -2893,7 +2902,15 @@ fn run(
         }
         #[cfg(feature = "debug_reducers")]
         profile.phase("execute");
-        execute(ctx, &me, &destination, candidate, &mut state, now);
+        execute(
+            ctx,
+            &me,
+            &destination,
+            candidate,
+            &mut state,
+            now,
+            retained_quest.as_ref(),
+        );
     } else if let Some(reason) = decision.refusals.first() {
         state.failure(Failure::Decision(*reason), now);
     }
@@ -2908,6 +2925,7 @@ fn execute(
     candidate: Candidate,
     state: &mut PlayerbotsRunner,
     now: i64,
+    quest: Option<&super::quest_catalog::PlayerbotsQuestObjective>,
 ) {
     match candidate.id.action {
         Action::Hold => {
@@ -3169,33 +3187,35 @@ fn execute(
         | Action::TurnInQuest(_)
         | Action::LootCreature(_)
         | Action::UseGameObject(_)
-        | Action::LootGameObject(_)) => match super::quest_loop::execute(ctx, me.guid, action) {
-            super::quest_loop::StepResult::Completed => {
-                state.last_outcome = RunnerOutcome::Accepted;
-                state.retry_count = 0;
-                state.retry_candidate = None;
-                if let Some(objective) = &mut state.objective {
-                    if objective.kind != ObjectiveKind::Quest {
-                        objective.last_verified_progress_micros = Some(now);
+        | Action::LootGameObject(_)) => {
+            match super::quest_loop::execute(ctx, me.guid, action, quest) {
+                super::quest_loop::StepResult::Completed => {
+                    state.last_outcome = RunnerOutcome::Accepted;
+                    state.retry_count = 0;
+                    state.retry_candidate = None;
+                    if let Some(objective) = &mut state.objective {
+                        if objective.kind != ObjectiveKind::Quest {
+                            objective.last_verified_progress_micros = Some(now);
+                        }
                     }
                 }
-            }
-            super::quest_loop::StepResult::Waiting => {
-                state.last_outcome = RunnerOutcome::Waiting;
-            }
-            super::quest_loop::StepResult::Refused(reason) => {
-                if state.retry_candidate != Some(candidate.id) {
-                    state.retry_count = 0;
+                super::quest_loop::StepResult::Waiting => {
+                    state.last_outcome = RunnerOutcome::Waiting;
                 }
-                state.failure(Failure::ActionRefused(reason), now);
-                state.retry_candidate = Some(candidate.id);
-                state.next_eligible_micros = now.saturating_add(if state.retry_count >= 3 {
-                    DEFER_INTERVAL
-                } else {
-                    INTERVAL * i64::from(state.retry_count)
-                });
+                super::quest_loop::StepResult::Refused(reason) => {
+                    if state.retry_candidate != Some(candidate.id) {
+                        state.retry_count = 0;
+                    }
+                    state.failure(Failure::ActionRefused(reason), now);
+                    state.retry_candidate = Some(candidate.id);
+                    state.next_eligible_micros = now.saturating_add(if state.retry_count >= 3 {
+                        DEFER_INTERVAL
+                    } else {
+                        INTERVAL * i64::from(state.retry_count)
+                    });
+                }
             }
-        },
+        }
     }
 }
 
@@ -3223,7 +3243,7 @@ pub(super) fn fixture_refuse_quest_candidate(
     };
     state.chosen = Some(candidate);
     let now = ctx.timestamp.to_micros_since_unix_epoch();
-    execute(ctx, &me, &destination, candidate, &mut state, now);
+    execute(ctx, &me, &destination, candidate, &mut state, now, None);
     if !matches!(
         state.last_outcome,
         RunnerOutcome::Refused(Failure::ActionRefused(_))

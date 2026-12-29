@@ -470,7 +470,7 @@ fn playerbots_gameobject_loot_and_simple_use_paths_change_core_state() {
         &[mage, "161557"],
     );
     let refusal = node.query_rows(&format!(
-        "SELECT outcome FROM pkg_playerbots_action WHERE character_guid = {mage}"
+        "SELECT kind, outcome FROM pkg_playerbots_action WHERE character_guid = {mage}"
     ));
     assert!(refusal
         .iter()
@@ -481,6 +481,7 @@ fn playerbots_gameobject_loot_and_simple_use_paths_change_core_state() {
         ))[0]["state"],
         "0"
     );
+    assert!(!refusal.iter().any(|row| row["kind"].contains("openLoot")));
     record(&node, "gameobject-refusal");
     node.assert_call(
         "playerbots_quest_fixture_move_gameobject",
@@ -490,6 +491,17 @@ fn playerbots_gameobject_loot_and_simple_use_paths_change_core_state() {
         "playerbots_quest_fixture_use_gameobject",
         &[mage, "161557", "false"],
     );
+    let opened = node.query_rows(&format!(
+        "SELECT kind, outcome FROM pkg_playerbots_action WHERE character_guid = {mage} AND target_guid = {GAMEOBJECT_161557}"
+    ));
+    for kind in ["useGameObject", "openLoot"] {
+        assert!(
+            opened
+                .iter()
+                .any(|row| row["kind"].contains(kind) && row["outcome"].contains("completed")),
+            "{opened:?}"
+        );
+    }
     node.assert_call("playerbots_quest_fixture_fill_inventory", &[mage]);
     let inventory_query = format!("SELECT * FROM game_item_instance WHERE owner_guid = {mage}");
     let loot_query =
@@ -533,12 +545,19 @@ fn playerbots_gameobject_loot_and_simple_use_paths_change_core_state() {
         &[mage, "161557", "false"],
     );
     assert!(quest(&node, mage, 3904)["counts"].contains('1'));
-    assert!(node
-        .query_rows(&format!(
-            "SELECT outcome FROM pkg_playerbots_action WHERE character_guid = {mage}"
-        ))
-        .iter()
-        .any(|row| row["outcome"].contains("completed")));
+    let used = node.query_rows(&format!(
+        "SELECT kind, outcome FROM pkg_playerbots_action WHERE character_guid = {mage} AND target_guid = {GAMEOBJECT_161557}"
+    ));
+    assert!(
+        used.iter().any(
+            |row| row["kind"].contains("useGameObject") && row["outcome"].contains("completed")
+        ),
+        "{used:?}"
+    );
+    assert!(
+        !used.iter().any(|row| row["kind"].contains("openLoot")),
+        "{used:?}"
+    );
     record(&node, "gameobject-use");
 }
 
