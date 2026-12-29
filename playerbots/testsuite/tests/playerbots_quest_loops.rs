@@ -714,6 +714,8 @@ fn playerbots_autonomous_talk_kill_and_collect_loops_run_for_all_starter_classes
 #[ignore = "requires SpacetimeDB, Wasm, and the playerbots Package"]
 fn playerbots_quest_purpose_survives_interruption_death_and_retreats_to_an_observed_position() {
     let (node, guid) = fixture("playerbots-quest-loop-survival", 1, 0, true);
+    support::stage_quest_graveyard_area(&node);
+    node.assert_sql("UPDATE game_graveyard SET x = 1200, y = 1200, z = 50 WHERE id = 105");
     drive_until(&node, &guid, LOOP_TIMEOUT, |node| {
         rewarded(node, &guid, 783)
             && node
@@ -864,6 +866,14 @@ fn playerbots_quest_purpose_survives_interruption_death_and_retreats_to_an_obser
         )["dead"]
             == "false"
     });
+    let revived = query_one(
+        &node,
+        &format!("SELECT x, y FROM game_world_entity WHERE guid = {guid}"),
+    );
+    assert_eq!(
+        (revived["x"].as_str(), revived["y"].as_str()),
+        ("1200", "1200")
+    );
     drive_until(&node, &guid, Duration::from_secs(20), |node| {
         let state = query_one(
             node,

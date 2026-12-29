@@ -7,7 +7,7 @@ mod package_schedule_fixture {
     };
     use spacetimedb::{reducer, ReducerContext, Table};
 
-    fn clear<T: Table>(table: T) {
+    fn clear<T: Table>(table: &T) {
         for row in table.iter().collect::<Vec<_>>() {
             table.delete(row);
         }

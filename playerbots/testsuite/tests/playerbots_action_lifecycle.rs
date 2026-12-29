@@ -1011,6 +1011,7 @@ fn playerbots_recovery_position_expires_with_its_retained_quest() {
         node.assert_call("playerbots_fixture_runner_pass_once", &[&guid]);
         std::thread::sleep(Duration::from_millis(250));
     }
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[&guid]);
     let recovery_deadline = Instant::now() + Duration::from_secs(20);
     let pending = loop {

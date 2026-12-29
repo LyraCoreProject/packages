@@ -839,6 +839,7 @@ fn playerbots_quest_retries_after_deferral_without_replacing_its_purpose() {
     let bot = bot_for_class(&bots, "1");
     node.assert_call("playerbots_quest_fixture_admit_accept", &[bot, "7"]);
     node.assert_call("playerbots_fixture_runner_stage", &[bot, "false"]);
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[bot]);
     let active = support::poll_until(support::POLL_TIMEOUT, || {
         node.assert_call("playerbots_fixture_runner_pass_once", &[bot]);

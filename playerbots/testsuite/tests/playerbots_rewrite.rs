@@ -840,6 +840,19 @@ fn playerbots_caught_turn_in_refusals_leave_inventory_and_rewards_unchanged() {
         assert_eq!(read_player(), player);
         assert_eq!(read_quest(), quest);
     }
+    // Core checks space for both rewards before consuming the collected item.
+    node.assert_call("playerbots_fixture_free_slot", &[bot]);
+    let one_free = inventory(&node, bot);
+    assert_eq!(one_free.len(), 15);
+    node.assert_call("playerbots_fixture_interact", &[bot, "false", "0"]);
+    assert!(
+        node.query_rows("SELECT outcome FROM pkg_playerbots_action WHERE quest_entry = 50910")[0]
+            ["outcome"]
+            .contains("inventoryFull")
+    );
+    assert_eq!(inventory(&node, bot), one_free);
+    assert_eq!(read_player(), player);
+    assert_eq!(read_quest(), quest);
     node.assert_call("playerbots_fixture_free_slot", &[bot]);
     node.assert_call("playerbots_fixture_interact", &[bot, "false", "0"]);
     assert_eq!(

@@ -72,18 +72,28 @@ fn clear_stamps(node: &Standalone, expected: &[(&str, &str)]) {
     assert!(node.query_rows("SELECT * FROM game_import_meta").is_empty());
 }
 
-fn quest_navigation_rows() -> String {
+fn quest_cells() -> impl Iterator<Item = (u16, u16)> {
     let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
     let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
     let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
     let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
-    let mut rows = Vec::new();
-    for cell_x in x0.min(x1)..=x0.max(x1) {
-        for cell_y in y0.min(y1)..=y0.max(y1) {
-            rows.push(format!("0,{cell_x},{cell_y},50,,"));
-        }
-    }
-    rows.join(";")
+    (x0.min(x1)..=x0.max(x1)).flat_map(move |x| (y0.min(y1)..=y0.max(y1)).map(move |y| (x, y)))
+}
+
+fn quest_navigation_rows() -> String {
+    quest_cells()
+        .map(|(x, y)| format!("0,{x},{y},50,,"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+// Outdoor graveyard selection needs the area at the site of death.
+#[allow(dead_code)]
+pub fn stage_quest_graveyard_area(node: &Standalone) {
+    let cells: Vec<_> = quest_cells()
+        .map(|(x, y)| terrain_cell(x, y, vec![50.0; 145], 12))
+        .collect();
+    put_terrain_cells(node, 0, &cells);
 }
 
 #[allow(dead_code)]

@@ -1683,6 +1683,7 @@ fn run_whole_journey(case: JourneyCase) {
     node.assert_call("install_guid_range", &["1000000"]);
     support::install_caster_starts(&node);
     support::stage_quest_geometry(&node);
+    support::stage_quest_graveyard_area(&node);
     let (guid, staged) = stage_journey(&node, case);
     assert_staged(&node, &guid, case, &staged);
     let begun = begin_and_observe_first_decision(&node, &guid, case);
@@ -1770,6 +1771,7 @@ fn playerbots_acceptance_level_gap_uses_ordinary_kill_xp() {
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
     support::stage_quest_geometry(&node);
+    support::stage_quest_graveyard_area(&node);
     node.assert_call("playerbots_acceptance_stage_level_gap", &[]);
     let guid = query_one(
         &node,

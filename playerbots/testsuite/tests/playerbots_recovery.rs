@@ -234,6 +234,7 @@ fn prepare_open(node: &Standalone) -> String {
 
 fn prepare(node: &Standalone) -> String {
     let guid = prepare_open(node);
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_recovery_fixture_block_quest_target", &[&guid]);
     guid
 }
