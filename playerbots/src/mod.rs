@@ -378,6 +378,7 @@ pub struct PlayerbotsKit {
     index(accessor = by_class_role, btree(columns = [class, role])),
     index(accessor = by_recovery_scan, btree(columns = [class, role, condition, id]))
 )]
+#[derive(Clone)]
 pub struct PlayerbotsRotation {
     #[primary_key]
     #[auto_inc]

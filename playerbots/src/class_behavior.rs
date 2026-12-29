@@ -6,7 +6,7 @@ use super::{
     cond, pkg_playerbots_personality, pkg_playerbots_rotation, PlayerbotsBot, PlayerbotsRotation,
     ROLE_HEALER,
 };
-use crate::tables::{game_spell, game_spell_effect, game_world_entity};
+use crate::tables::{game_spell, game_spell_effect};
 use spacetimedb::ReducerContext;
 
 const ROTATION_LIMIT: usize = 12;
@@ -93,7 +93,7 @@ fn cast_preparation(
     if spell.cast_time_ms == 0 || spell.range_yd == 0 {
         return CastPreparation::Ready;
     }
-    let Some(target) = ctx.db.game_world_entity().guid().find(target_guid) else {
+    let Ok(target) = crate::actor::live_entity(ctx, target_guid) else {
         return CastPreparation::Ready;
     };
     if (target.map_id, target.instance_id) != (me.map_id, me.instance_id) {
@@ -155,31 +155,77 @@ fn cast_node(
     candidate
 }
 
-fn rotation_rows(
-    ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
-    conditions: &[u8],
-) -> Result<Vec<PlayerbotsRotation>, RoleReadError> {
-    let rows: Vec<_> = ctx
-        .db
-        .pkg_playerbots_rotation()
-        .by_class_role()
-        .filter((bot.class, bot.role))
-        .take(ROTATION_LIMIT + 1)
-        .collect();
-    if rows.len() > ROTATION_LIMIT {
-        return Err(RoleReadError::RotationLimit);
+#[derive(Default)]
+pub(super) struct Rotations {
+    roles: std::collections::BTreeMap<(u8, u8), Vec<PlayerbotsRotation>>,
+    families: super::spell_ranks::Families,
+}
+
+pub(super) struct Rotation<'a> {
+    pub role: u8,
+    rows: &'a [PlayerbotsRotation],
+    pub book: super::spell_ranks::Spellbook<'a>,
+}
+
+impl Rotations {
+    pub(super) fn for_bot(&mut self, ctx: &ReducerContext, bot: &PlayerbotsBot) -> Rotation<'_> {
+        let role = (bot.class, bot.role);
+        let rows = self.roles.entry(role).or_insert_with(|| {
+            let mut rows: Vec<_> = ctx
+                .db
+                .pkg_playerbots_rotation()
+                .by_class_role()
+                .filter(role)
+                .take(ROTATION_LIMIT + 1)
+                .collect();
+            rows.sort_by_key(|row| (row.priority, row.spell_id, row.id));
+            rows
+        });
+        Rotation {
+            role: bot.role,
+            rows,
+            book: super::spell_ranks::Spellbook::new(bot.character_guid, &mut self.families),
+        }
     }
-    let mut rows: Vec<_> = rows
-        .into_iter()
-        .filter(|row| conditions.contains(&row.condition))
-        .collect();
-    rows.sort_by_key(|row| (row.priority, row.spell_id, row.id));
-    for row in &mut rows {
-        row.spell_id = super::spell_ranks::highest_known(ctx, bot.character_guid, row.spell_id)
-            .map_err(|_| RoleReadError::RotationLimit)?;
+}
+
+impl Rotation<'_> {
+    // Recovery walks by id. A truncated role needs the original paged index scan.
+    pub(super) fn recovery_rows(&self, after: u64) -> Option<Vec<PlayerbotsRotation>> {
+        if self.rows.len() > ROTATION_LIMIT {
+            return None;
+        }
+        let mut rows = self
+            .rows
+            .iter()
+            .filter(|row| row.condition == cond::ALLY_HP_BELOW_PCT && row.id > after)
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| row.id);
+        Some(rows)
     }
-    Ok(rows)
+
+    fn choices(
+        &mut self,
+        ctx: &ReducerContext,
+        conditions: &[u8],
+    ) -> Result<Vec<PlayerbotsRotation>, RoleReadError> {
+        if self.rows.len() > ROTATION_LIMIT {
+            return Err(RoleReadError::RotationLimit);
+        }
+        self.rows
+            .iter()
+            .filter(|row| conditions.contains(&row.condition))
+            .map(|row| {
+                let mut row = row.clone();
+                row.spell_id = self
+                    .book
+                    .highest_known(ctx, row.spell_id)
+                    .map_err(|_| RoleReadError::RotationLimit)?;
+                Ok(row)
+            })
+            .collect()
+    }
 }
 
 fn buff_missing(
@@ -247,7 +293,7 @@ fn buff_target(
 
 fn maintenance(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut Rotation<'_>,
     me: &crate::tables::WorldEntity,
     party: Option<&Party>,
     in_combat: bool,
@@ -255,11 +301,7 @@ fn maintenance(
     retained: Option<u64>,
     fallback: &ActionNode,
 ) -> Result<Option<(ActionNode, u64)>, RoleReadError> {
-    let rows = rotation_rows(
-        ctx,
-        bot,
-        &[cond::SELF_MISSING_AURA, cond::ALLY_MISSING_AURA],
-    )?;
+    let rows = rotation.choices(ctx, &[cond::SELF_MISSING_AURA, cond::ALLY_MISSING_AURA])?;
     for row in rows {
         let combat_buff =
             row.condition == cond::SELF_MISSING_AURA && combat_buff(ctx, row.spell_id);
@@ -316,7 +358,7 @@ fn periodic_heal_only(ctx: &ReducerContext, spell: u32) -> bool {
 
 fn healing(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut Rotation<'_>,
     me: &crate::tables::WorldEntity,
     party: Option<&Party>,
     personality_heal_at: u8,
@@ -324,7 +366,7 @@ fn healing(
     retained_target: Option<u64>,
     fallback: &ActionNode,
 ) -> Result<HealingSelection, RoleReadError> {
-    let rows = rotation_rows(ctx, bot, &[cond::ALLY_HP_BELOW_PCT])?;
+    let rows = rotation.choices(ctx, &[cond::ALLY_HP_BELOW_PCT])?;
     let mut selected_target = None;
     for row in rows {
         let heal_at_pct = row.threshold_pct.min(personality_heal_at);
@@ -447,7 +489,7 @@ pub(super) struct Fight {
 
 pub(super) fn combat(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut Rotation<'_>,
     me: &crate::tables::WorldEntity,
     fight: Fight,
     objective: u64,
@@ -464,15 +506,10 @@ pub(super) fn combat(
         objective,
     );
     if matches!(fight.fallback, FightFallback::Melee)
-        && ctx
-            .db
-            .game_world_entity()
-            .guid()
-            .find(fight.target)
-            .is_some_and(|target| {
-                crate::actor::position(ctx, me).dist_sq(&crate::actor::position(ctx, &target))
-                    > MELEE_RANGE_YD * MELEE_RANGE_YD
-            })
+        && crate::actor::live_entity(ctx, fight.target).is_ok_and(|target| {
+            crate::actor::position(ctx, me).dist_sq(&crate::actor::position(ctx, &target))
+                > MELEE_RANGE_YD * MELEE_RANGE_YD
+        })
     {
         attack.prerequisites.push(node(
             Action::Move(MoveTarget::Entity(fight.target)),
@@ -485,9 +522,8 @@ pub(super) fn combat(
             objective,
         ));
     }
-    for row in rotation_rows(
+    for row in rotation.choices(
         ctx,
-        bot,
         &[cond::ALWAYS, cond::ENEMY_ON_ALLY, cond::TANK_ENGAGED],
     )? {
         if (row.condition == cond::ENEMY_ON_ALLY && !fight.protecting_ally)
@@ -537,13 +573,13 @@ pub(super) struct SupportContext<'a> {
 
 pub(super) fn support(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut Rotation<'_>,
     me: &crate::tables::WorldEntity,
     context: SupportContext<'_>,
     objective: u64,
     fallback: &ActionNode,
 ) -> Result<Support, RoleReadError> {
-    let heal = if bot.role == ROLE_HEALER && context.permits_healing {
+    let heal = if rotation.role == ROLE_HEALER && context.permits_healing {
         let threshold = ctx
             .db
             .pkg_playerbots_personality()
@@ -553,7 +589,7 @@ pub(super) fn support(
             .map_or(u8::MAX, |personality| personality.heal_at_pct);
         healing(
             ctx,
-            bot,
+            rotation,
             me,
             context.party,
             threshold,
@@ -569,7 +605,7 @@ pub(super) fn support(
     };
     let (buff, read_failure) = match maintenance(
         ctx,
-        bot,
+        rotation,
         me,
         context.party,
         context.in_combat,

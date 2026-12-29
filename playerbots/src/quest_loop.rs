@@ -130,16 +130,13 @@ fn live_giver(
     destination: &CatalogDestination,
 ) -> bool {
     match destination.kind {
-        CatalogEntityKind::Creature => ctx
-            .db
-            .game_world_entity()
-            .guid()
-            .find(destination.guid)
-            .is_some_and(|giver| {
+        CatalogEntityKind::Creature => {
+            crate::actor::live_entity(ctx, destination.guid).is_ok_and(|giver| {
                 !giver.dead
                     && giver.entry == destination.entry
                     && (giver.map_id, giver.instance_id) == (me.map_id, me.instance_id)
-            }),
+            })
+        }
         CatalogEntityKind::GameObject => ctx
             .db
             .game_gameobject()
@@ -700,7 +697,7 @@ fn action_node(action: Action, reason: Reason, priority: i32, objective: u64) ->
 
 pub(super) fn strategy(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut super::class_behavior::Rotation<'_>,
     me: &crate::tables::WorldEntity,
     plan: QuestPlan,
     objective: u64,
@@ -710,7 +707,7 @@ pub(super) fn strategy(
     let mut selected = match plan {
         QuestPlan::Attack { target, .. } => super::class_behavior::combat(
             ctx,
-            bot,
+            rotation,
             me,
             super::class_behavior::Fight {
                 target,
@@ -778,7 +775,7 @@ pub(super) fn strategy(
     let in_interaction_range = match plan {
         QuestPlan::Attack { .. } | QuestPlan::Wait(_) => true,
         QuestPlan::Accept { giver, .. } | QuestPlan::TurnIn { giver, .. } => {
-            if let Some(target) = ctx.db.game_world_entity().guid().find(giver) {
+            if let Ok(target) = crate::actor::live_entity(ctx, giver) {
                 unit_distance_sq(ctx, me_at, &target) <= INTERACTION_RANGE_YD * INTERACTION_RANGE_YD
             } else if let Some(target) = ctx.db.game_gameobject().guid().find(giver) {
                 distance_sq(me_at, target.x, target.y, target.z)
@@ -809,7 +806,7 @@ pub(super) fn strategy(
     if !in_interaction_range {
         let approach = match plan {
             QuestPlan::Accept { giver, .. } | QuestPlan::TurnIn { giver, .. } => {
-                if ctx.db.game_world_entity().guid().find(giver).is_some() {
+                if crate::actor::live_entity(ctx, giver).is_ok() {
                     MoveTarget::Entity(giver)
                 } else {
                     MoveTarget::GameObject(giver)

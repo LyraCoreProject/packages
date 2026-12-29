@@ -368,7 +368,11 @@ crate::character_owned!(delete, fn sweep_delete_pkg_playerbots_recovery_scan(ctx
 });
 crate::character_owned!(not_transported, fn sweep_transfer_pkg_playerbots_recovery_scan());
 
-fn recovery_spell(ctx: &ReducerContext, bot: &PlayerbotsBot) -> RecoveryLookup {
+fn recovery_spell(
+    ctx: &ReducerContext,
+    bot: &PlayerbotsBot,
+    rotation: &mut super::class_behavior::Rotation<'_>,
+) -> RecoveryLookup {
     let scans = ctx.db.pkg_playerbots_recovery_scan();
     let existing = scans.character_guid().find(bot.character_guid);
     let replacing = existing.is_some();
@@ -404,19 +408,23 @@ fn recovery_spell(ctx: &ReducerContext, bot: &PlayerbotsBot) -> RecoveryLookup {
         .best_rotation_id
         .and_then(|id| rotations.id().find(id))
         .filter(&valid);
-    let rows: Vec<_> = rotations
-        .by_recovery_scan()
-        .filter((
-            bot.class,
-            bot.role,
-            super::cond::ALLY_HP_BELOW_PCT,
-            (
-                std::ops::Bound::Excluded(scan.after_rotation_id),
-                std::ops::Bound::Unbounded,
-            ),
-        ))
-        .take(RECOVERY_SCAN_LIMIT)
-        .collect();
+    let rows = rotation
+        .recovery_rows(scan.after_rotation_id)
+        .unwrap_or_else(|| {
+            rotations
+                .by_recovery_scan()
+                .filter((
+                    bot.class,
+                    bot.role,
+                    super::cond::ALLY_HP_BELOW_PCT,
+                    (
+                        std::ops::Bound::Excluded(scan.after_rotation_id),
+                        std::ops::Bound::Unbounded,
+                    ),
+                ))
+                .take(RECOVERY_SCAN_LIMIT)
+                .collect()
+        });
     scan.rows_scanned = rows.len() as u32;
     scan.stage = if rows.len() < RECOVERY_SCAN_LIMIT {
         ScanStage::Complete
@@ -442,16 +450,17 @@ fn recovery_spell(ctx: &ReducerContext, bot: &PlayerbotsBot) -> RecoveryLookup {
     let lookup = match scan.result {
         RecoveryResult::Pending => RecoveryLookup::Pending,
         RecoveryResult::Missing => RecoveryLookup::Missing,
-        RecoveryResult::Rotation(id) => match rotations.id().find(id).filter(valid) {
-            Some(mut row) => {
-                match super::spell_ranks::highest_known(ctx, bot.character_guid, row.spell_id) {
-                    Ok(spell) => {
-                        row.spell_id = spell;
-                        RecoveryLookup::Spell(row)
-                    }
-                    Err(_) => RecoveryLookup::Missing,
+        RecoveryResult::Rotation(id) => match best
+            .filter(|row| row.id == id)
+            .or_else(|| rotations.id().find(id).filter(valid))
+        {
+            Some(mut row) => match rotation.book.highest_known(ctx, row.spell_id) {
+                Ok(spell) => {
+                    row.spell_id = spell;
+                    RecoveryLookup::Spell(row)
                 }
-            }
+                Err(_) => RecoveryLookup::Missing,
+            },
             None => {
                 scan.result = RecoveryResult::Missing;
                 RecoveryLookup::Missing
@@ -730,14 +739,9 @@ fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
             companions.push(bot);
         } else if combat.len() < COMBAT_BATCH_LIMIT
             && bot.controller == Controller::Cohort
-            && ctx
-                .db
-                .game_world_entity()
-                .guid()
-                .find(bot.character_guid)
-                .is_some_and(|me| {
-                    me.unit_flags & lyracore_shared::constants::unit_flags::IN_COMBAT != 0
-                })
+            && crate::actor::live_entity(ctx, bot.character_guid).is_ok_and(|me| {
+                me.unit_flags & lyracore_shared::constants::unit_flags::IN_COMBAT != 0
+            })
         {
             combat.push(bot);
         } else if background.len() < BATCH_LIMIT {
@@ -773,6 +777,7 @@ crate::game_hook!(on_shard_start, fn playerbots_shard_started(ctx, _payload) {
 struct Batch {
     catalog: super::quest_catalog::Catalog,
     kits: super::provisioning::Kits,
+    rotations: super::class_behavior::Rotations,
     grind: super::quest_loop::GrindTargets,
     #[cfg(feature = "debug_reducers")]
     timing: std::cell::OnceCell<bool>,
@@ -1473,7 +1478,7 @@ fn observe(
         }
     }
     if let Some(previous) = &mut state.last_target_health {
-        if let Some(target) = ctx.db.game_world_entity().guid().find(previous.target) {
+        if let Ok(target) = crate::actor::live_entity(ctx, previous.target) {
             if target.health < previous.health {
                 state.combat_progress = Some(CombatProgress {
                     observed_micros: now,
@@ -2018,7 +2023,8 @@ fn run(
         None => None,
     };
     state.defense_target = threat.as_ref().map(|target| target.guid);
-    let recovery_lookup = recovery_spell(ctx, bot);
+    let mut rotation = batch.rotations.for_bot(ctx, bot);
+    let recovery_lookup = recovery_spell(ctx, bot, &mut rotation);
     let spell = match &recovery_lookup {
         RecoveryLookup::Spell(row) => Some(row),
         RecoveryLookup::Pending | RecoveryLookup::Missing => None,
@@ -2077,7 +2083,7 @@ fn run(
     let mut defense = match &threat {
         Some(target) => match super::class_behavior::combat(
             ctx,
-            bot,
+            &mut rotation,
             &me,
             super::class_behavior::Fight {
                 target: target.guid,
@@ -2219,7 +2225,7 @@ fn run(
                 super::transfer::companion_member(order.as_ref(), Some(party.leader_guid));
             let selection = super::companion::strategy(
                 ctx,
-                bot,
+                &mut rotation,
                 &me,
                 party,
                 follow_member_guid,
@@ -2266,7 +2272,7 @@ fn run(
             companion_buff_target = None;
             match super::class_behavior::support(
                 ctx,
-                bot,
+                &mut rotation,
                 &me,
                 super::class_behavior::SupportContext {
                     party: None,
@@ -2305,7 +2311,7 @@ fn run(
                 } else {
                     match super::quest_loop::strategy(
                         ctx,
-                        bot,
+                        &mut rotation,
                         &me,
                         plan,
                         state.objective_sequence,
@@ -2347,7 +2353,7 @@ fn run(
                     Some(super::quest_loop::LiveCreatureTarget::Found(target)) => {
                         match super::class_behavior::combat(
                             ctx,
-                            bot,
+                            &mut rotation,
                             &me,
                             super::class_behavior::Fight {
                                 target: target.guid,
@@ -2968,20 +2974,19 @@ fn execute(
                         Some(objective_destination.clone())
                     }
                 }
-                MoveTarget::Entity(guid) | MoveTarget::CastingPosition(guid) => ctx
-                    .db
-                    .game_world_entity()
-                    .guid()
-                    .find(guid)
-                    .map(|e| (crate::actor::position(ctx, &e), e))
-                    .map(|(at, e)| Destination {
-                        map_id: e.map_id,
-                        instance_id: e.instance_id,
-                        x: at.x,
-                        y: at.y,
-                        z: at.z,
-                        geometry_revision: geometry_revision(ctx, e.map_id),
-                    }),
+                MoveTarget::Entity(guid) | MoveTarget::CastingPosition(guid) => {
+                    crate::actor::live_entity(ctx, guid)
+                        .ok()
+                        .map(|e| (crate::actor::position(ctx, &e), e))
+                        .map(|(at, e)| Destination {
+                            map_id: e.map_id,
+                            instance_id: e.instance_id,
+                            x: at.x,
+                            y: at.y,
+                            z: at.z,
+                            geometry_revision: geometry_revision(ctx, e.map_id),
+                        })
+                }
                 MoveTarget::GameObject(guid) => {
                     ctx.db
                         .game_gameobject()
@@ -3131,7 +3136,7 @@ fn execute(
             }
         }
         Action::Attack(target) => {
-            if let Some(target) = ctx.db.game_world_entity().guid().find(target) {
+            if let Ok(target) = crate::actor::live_entity(ctx, target) {
                 state.last_target_health = Some(CombatProgress {
                     observed_micros: now,
                     target: target.guid,

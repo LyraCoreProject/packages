@@ -4,7 +4,7 @@
 use super::{
     class, pkg_playerbots_bot, pkg_playerbots_kit, Controller, PlayerbotsBot, ROLE_DPS, ROLE_HEALER,
 };
-use crate::tables::{game_item_instance, game_spell, game_spell_reagent, game_world_entity};
+use crate::tables::{game_item_instance, game_spell, game_spell_reagent};
 use spacetimedb::{table, ReducerContext, Table};
 
 const PROFILE_REVISION: u32 = 3;
@@ -542,7 +542,7 @@ fn execute(
     action: ProvisionAction,
     now: i64,
 ) -> Execution {
-    let Some(entity) = ctx.db.game_world_entity().guid().find(bot.character_guid) else {
+    let Ok(entity) = crate::actor::live_entity(ctx, bot.character_guid) else {
         return Execution::other(ProvisionOutcome::Refused(ProvisionRefusal {
             kind: ProvisionRefusalKind::CoreGate,
             detail: "bot is not in world".to_string(),
@@ -668,7 +668,7 @@ pub(super) fn reconcile_due(
     {
         return ReconcileStep::Ready;
     }
-    let Some(entity) = ctx.db.game_world_entity().guid().find(bot.character_guid) else {
+    let Ok(entity) = crate::actor::live_entity(ctx, bot.character_guid) else {
         return ReconcileStep::Ready;
     };
     let rows = ctx.db.pkg_playerbots_provisioning();

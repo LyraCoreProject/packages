@@ -2,7 +2,7 @@
 
 use super::class_behavior::{self, Fight, FightFallback, SupportContext};
 use super::decision::{Action, ActionNode, MoveTarget, Reason, Strategy, Trigger};
-use super::{pkg_playerbots_bot, PlayerbotsBot, ROLE_TANK};
+use super::{pkg_playerbots_bot, ROLE_TANK};
 use spacetimedb::ReducerContext;
 
 pub use super::class_behavior::RoleReadError;
@@ -174,7 +174,7 @@ pub(super) struct CompanionSelection {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn strategy(
     ctx: &ReducerContext,
-    bot: &PlayerbotsBot,
+    rotation: &mut class_behavior::Rotation<'_>,
     me: &crate::tables::WorldEntity,
     party: &Party,
     follow_member_guid: Option<u64>,
@@ -188,7 +188,7 @@ pub(super) fn strategy(
     let follow = follow(party, follow_member_guid, me, me_at, objective);
     let support = class_behavior::support(
         ctx,
-        bot,
+        rotation,
         me,
         SupportContext {
             party: Some(party),
@@ -204,13 +204,13 @@ pub(super) fn strategy(
     let heal_target = support.heal_target;
     let buff_target = support.buff_target;
     let read_failure = support.read_failure;
-    let fight_target = fight_target(party, me, bot.role, retained_fight_target);
+    let fight_target = fight_target(party, me, rotation.role, retained_fight_target);
     let mut candidates = support.candidates;
     if let Some(target) = fight_target {
-        let tank = bot.role == ROLE_TANK;
+        let tank = rotation.role == ROLE_TANK;
         candidates.push(class_behavior::combat(
             ctx,
-            bot,
+            rotation,
             me,
             Fight {
                 target: target.guid,
