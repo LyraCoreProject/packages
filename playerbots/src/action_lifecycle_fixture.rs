@@ -187,9 +187,10 @@ pub fn playerbots_action_lifecycle_expire_movement(
         .guid()
         .find(character_guid)
         .ok_or("movement expiry body missing")?;
+    let at = crate::actor::position(ctx, &me);
     let current_movement = state.movement_progress.as_ref().is_some_and(|progress| {
         progress.observed_micros == ctx.timestamp.to_micros_since_unix_epoch()
-            && (progress.x, progress.y) == (me.x, me.y)
+            && (progress.x, progress.y) == (at.x, at.y)
     });
     if me.dead
         || (me.map_id, me.instance_id) != (foreground.map_id, foreground.instance_id)
@@ -213,7 +214,7 @@ pub fn playerbots_action_lifecycle_expire_movement(
             u32::try_from(expected_target).map_err(|_| "movement expiry trigger exceeds u32")?;
         let route = crate::actor::area_trigger_route(ctx, trigger)
             .ok_or("movement expiry trigger route missing")?;
-        if me.map_id != route.source_map || route.contains(me.x, me.y, me.z) {
+        if me.map_id != route.source_map || route.contains(at.x, at.y, at.z) {
             return Err("movement expiry body reached its trigger before expiry".to_string());
         }
     }

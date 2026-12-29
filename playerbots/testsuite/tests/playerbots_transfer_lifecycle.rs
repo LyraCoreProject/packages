@@ -414,6 +414,7 @@ fn playerbots_module_replacement_retains_one_cast_and_controller_generation() {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn_role", &["1", "1200", "1200", "50", "1"]);
     let guid = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot")[0]
         ["character_guid"]
@@ -491,14 +492,7 @@ fn playerbots_module_replacement_retains_one_cast_and_controller_generation() {
 }
 
 fn stage_completed_quest(node: &Standalone, guid: &str) {
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_initial_imports(node);
     let x = lyracore_shared::terrain::cell_index(1200.0).unwrap();
     let y = lyracore_shared::terrain::cell_index(1200.0).unwrap();
     let rows: Vec<_> = (x - 1..=x + 1)
@@ -524,6 +518,7 @@ fn playerbots_module_replacement_does_not_repeat_a_completed_quest_reward() {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", "8", "2"],

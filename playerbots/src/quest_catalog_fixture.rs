@@ -36,11 +36,12 @@ const INVENTORY_FILLER: u32 = 509_9400;
 const MAGE_COLLECT_ITEM: u32 = 750;
 const SHARED_FIXTURE_HEAL: u32 = 5_090_100;
 const SEEDED_USE_QUEST: u32 = 50_970;
+const SEEDED_USE_GIVER: u32 = 5_090_969;
 const SEEDED_USE_GAMEOBJECT: u32 = 5_090_970;
 const SEEDED_USE_RELATION_START: u64 = 5_099_300;
 const SEEDED_USE_RELATION_END: u64 = 5_099_301;
 const SEEDED_USE_OBJECTIVE: u64 = 5_099_302;
-const SEEDED_USE_CONTENT: &str = "playerbots-loopback-simple-gameobject-v1";
+const SEEDED_USE_CONTENT: &str = "playerbots-loopback-simple-gameobject-v2";
 const NAMED_LOOP_CONTENT: &str = "playerbots-loopback-named-q7-ten-targets-v2";
 const SEARCH_LIMIT_ENTRY: u32 = 5_090_971;
 const SEARCH_LIMIT_ROWS: u64 = 96;
@@ -653,6 +654,16 @@ pub fn playerbots_quest_loop_fixture_stage_simple_gameobject(
         ctx.db
             .game_gameobject_template()
             .entry()
+            .find(SEEDED_USE_GIVER)
+            .is_some(),
+        ctx.db
+            .game_gameobject()
+            .guid()
+            .find(gameobject_guid(SEEDED_USE_GIVER))
+            .is_some(),
+        ctx.db
+            .game_gameobject_template()
+            .entry()
             .find(SEEDED_USE_GAMEOBJECT)
             .is_some(),
         ctx.db
@@ -715,6 +726,23 @@ pub fn playerbots_quest_loop_fixture_stage_simple_gameobject(
         y: character.y,
         z: character.z,
     };
+    // The quest giver offers and rewards the quest. Only the goober grants use credit.
+    let giver = CatalogDestination {
+        entry: SEEDED_USE_GIVER,
+        guid: gameobject_guid(SEEDED_USE_GIVER),
+        ..destination.clone()
+    };
+    insert_gameobject(
+        ctx,
+        SEEDED_USE_GIVER,
+        crate::actor::go_type::QUESTGIVER,
+        0,
+        giver.map_id,
+        giver.instance_id,
+        giver.x,
+        giver.y,
+        giver.z,
+    );
     insert_gameobject(
         ctx,
         SEEDED_USE_GAMEOBJECT,
@@ -775,7 +803,7 @@ pub fn playerbots_quest_loop_fixture_stage_simple_gameobject(
             .game_gameobject_quest()
             .insert(crate::tables::GameObjectQuest {
                 id,
-                go_entry: SEEDED_USE_GAMEOBJECT,
+                go_entry: SEEDED_USE_GIVER,
                 quest_entry: SEEDED_USE_QUEST,
                 role,
             });
@@ -802,11 +830,11 @@ pub fn playerbots_quest_loop_fixture_stage_simple_gameobject(
             required_classes: 0,
             prerequisite_quest: 0,
             start_kind: CatalogEntityKind::GameObject,
-            start_entry: SEEDED_USE_GAMEOBJECT,
-            start_destinations: vec![destination.clone()],
+            start_entry: SEEDED_USE_GIVER,
+            start_destinations: vec![giver.clone()],
             actual_ender_kind: CatalogEntityKind::GameObject,
-            actual_ender_entry: SEEDED_USE_GAMEOBJECT,
-            actual_ender_destinations: vec![destination.clone()],
+            actual_ender_entry: SEEDED_USE_GIVER,
+            actual_ender_destinations: vec![giver],
             content_revision: SEEDED_USE_CONTENT.to_string(),
         });
     ctx.db

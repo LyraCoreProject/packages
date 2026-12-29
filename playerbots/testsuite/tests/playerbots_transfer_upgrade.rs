@@ -225,7 +225,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
     let preceding = preceding_transfer();
     assert_eq!(
         preceding.manifest["core"],
-        "e025ab7696f557ff10a88a1bb33710e3066aedc3"
+        "d5e826e868cd80ccf533ebb6653d4382381def8f"
     );
     let current = support::module_bytes();
     assert_ne!(blake3::hash(&preceding.wasm), blake3::hash(current));
@@ -233,14 +233,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
     node.publish_module_bytes(&preceding.wasm);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
-    let imports =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(imports.len(), 1);
-    assert_eq!(imports[0]["family"], "weather_seed");
-    assert_eq!(imports[0]["source_sha"], "");
-    assert_eq!(imports[0]["file_hash"], "");
-    assert_eq!(imports[0]["row_count"], "2");
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2");
+    support::clear_preceding_imports(&node);
     let x = lyracore_shared::terrain::cell_index(1200.0).unwrap();
     let y = lyracore_shared::terrain::cell_index(1200.0).unwrap();
     let navigation: Vec<_> = (x - 2..=x + 2)
@@ -346,7 +339,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
             "predecessor must drain {field}"
         );
     }
-    node.publish_module_bytes(current);
+    support::upgrade_playerbots(&mut node, current);
     let after = state(&node, &guid, &companion);
     let core = support::core_root();
     let package = core.join("packages/playerbots");
@@ -398,8 +391,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
         assert_eq!(after[runner]["movement_due_micros"], i64::MAX.to_string());
         assert_eq!(after[runner]["path_pending"], "false");
     }
-    // The pinned predecessor lacks watched-faction selection, rest display state, drunk value,
-    // the Show Helm and Show Cloak flags, the PvP flags and a Form's own power.
+    // All Character columns added since the predecessor must have their migration defaults.
     let mut expected_characters = before["character"].clone();
     for character in expected_characters.as_array_mut().unwrap() {
         for (field, default) in [
@@ -410,6 +402,14 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
             ("pvp_flagged", "false"),
             ("pvp_desired", "false"),
             ("form_power", "0"),
+            ("level_played_start_secs", "0"),
+            ("last_respec_secs", "0"),
+            ("rename_required", "false"),
+            ("home_area", "0"),
+            ("rested_fraction", "0"),
+            ("form_power_type", "255"),
+            ("hidden_energy", "0"),
+            ("saved_at_micros", "0"),
         ] {
             assert!(character
                 .as_object_mut()
@@ -419,8 +419,7 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
         }
     }
     assert_eq!(expected_characters, after["character"], "character");
-    // Its casts lack Item targets, Item cooldown overrides, cast Items, the cast's start time and
-    // the full cast time that caps a pushback.
+    // Preserve the complete pending cast, including the new columns at their defaults.
     let mut expected_casts = before["pending_cast"].clone();
     for cast in expected_casts.as_array_mut().unwrap() {
         for (field, default) in [
@@ -429,6 +428,8 @@ fn playerbots_transfer_upgrades_populated_predecessor_without_a_checkpoint() {
             ("cast_item_guid", "0"),
             ("began_at_micros", "0"),
             ("cast_time_ms", "0"),
+            ("explicit_self", "false"),
+            ("extras", "(none = ())"),
         ] {
             assert!(cast
                 .as_object_mut()

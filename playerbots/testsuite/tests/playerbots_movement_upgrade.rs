@@ -45,7 +45,7 @@ fn playerbots_movement_upgrade_preserves_the_retained_destination() {
     node.assert_call("playerbots_fixture_runner_stage", &[&bot, "false"]);
     let before = runner(&node, &bot);
     assert!(!before.contains_key("movement_due_micros"));
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let migrated = runner(&node, &bot);
     for (field, value) in &before {
         assert_eq!(migrated[field], *value, "migration changed {field}");
@@ -109,7 +109,7 @@ fn playerbots_movement_queue_survives_populated_upgrade_and_restart() {
         + u128::from(spline[0]["dur_ms"].parse::<u32>().unwrap()) * 1000;
     let before = runner(&node, &bot);
     assert_ne!(before["movement_due_micros"], i64::MAX.to_string());
-    node.publish_module_bytes(current);
+    support::upgrade_playerbots(&mut node, current);
     assert_eq!(runner(&node, &bot), before);
     assert!(node
         .query_rows("SELECT * FROM pkg_playerbots_movement")
@@ -198,7 +198,7 @@ fn playerbots_waypoint_upgrade_preserves_an_existing_single_leg() {
     assert_eq!(before.len(), 1);
     assert!(!before[0].contains_key("path"));
     let characters = node.query_rows("SELECT guid, name FROM game_character");
-    node.publish_module();
+    support::upgrade_playerbots(&mut node, support::module_bytes());
     let migrated = node.query_rows(&format!(
         "SELECT * FROM game_creature_spline WHERE guid = {bot}"
     ));

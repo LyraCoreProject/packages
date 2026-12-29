@@ -70,24 +70,11 @@ fn record_inputs(node: &Standalone) {
     eprintln!("fixture inputs: {}", path.display());
 }
 
-fn remove_builtin_weather_import_stamp(node: &Standalone) {
-    let rows =
-        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
-    assert_eq!(rows.len(), 1, "unexpected initial Import Catalogue");
-    assert_eq!(rows[0]["family"], "weather_seed");
-    assert_eq!(rows[0]["source_sha"], "");
-    assert_eq!(rows[0]["file_hash"], "");
-    assert_eq!(rows[0]["row_count"], "2");
-    node.assert_sql(
-        "DELETE FROM game_import_meta WHERE family = 'weather_seed' AND source_sha = '' AND file_hash = '' AND row_count = 2",
-    );
-}
-
 fn fixture(name: &str, stage: &str) -> (Standalone, String) {
     let mut node = Standalone::start(name);
     node.publish_module();
     record_inputs(&node);
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
     node.assert_call("debug_set_nav_enabled", &["true"]);
@@ -185,9 +172,10 @@ fn playerbots_recovery_capacity_is_recorded_once_while_heal_and_expiry_remain_li
     let mut node = Standalone::start("playerbots-recovery-capacity-reporting");
     node.publish_module();
     record_inputs(&node);
-    remove_builtin_weather_import_stamp(&node);
+    support::clear_initial_imports(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call(
         "playerbots_spawn_class_role",

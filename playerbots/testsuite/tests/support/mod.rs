@@ -10,6 +10,104 @@ pub use events::{LiveEvents, SpellDamage};
 
 pub use lyracore_test_support::*;
 
+// Core seeds only the Human Warrior. Package Characters need an exact start for their class.
+#[allow(dead_code)]
+pub fn install_caster_starts(node: &Standalone) {
+    use lyracore_shared::constants::start_human_warrior as start;
+    for class in [5u8, 8] {
+        node.insert_row(
+            "game_start_position",
+            &[
+                (
+                    "race_class",
+                    &((u16::from(start::RACE) << 8) | u16::from(class)),
+                ),
+                ("race", &start::RACE),
+                ("class", &class),
+                ("map_id", &start::MAP_ID),
+                ("zone_id", &start::ZONE_ID),
+                ("x", &start::X),
+                ("y", &start::Y),
+                ("z", &start::Z),
+                ("orientation", &start::ORIENTATION),
+                ("display_id", &49),
+            ],
+        );
+    }
+}
+
+#[allow(dead_code)]
+pub fn clear_initial_imports(node: &Standalone) {
+    clear_stamps(
+        node,
+        &[("client_state_backfill", "0"), ("weather_seed", "33")],
+    );
+}
+
+#[allow(dead_code)]
+pub fn clear_preceding_imports(node: &Standalone) {
+    clear_stamps(node, &[("weather_seed", "2")]);
+}
+
+fn clear_stamps(node: &Standalone, expected: &[(&str, &str)]) {
+    let mut rows =
+        node.query_rows("SELECT family, source_sha, file_hash, row_count FROM game_import_meta");
+    rows.sort_by(|left, right| left["family"].cmp(&right["family"]));
+    assert_eq!(
+        rows.len(),
+        expected.len(),
+        "unexpected initial Import Catalogue: {rows:?}"
+    );
+    for (row, &(family, count)) in rows.iter().zip(expected) {
+        assert_eq!(row["family"], family);
+        assert_eq!(row["source_sha"], "");
+        assert_eq!(row["file_hash"], "");
+        assert_eq!(row["row_count"], count);
+    }
+    for (family, count) in expected {
+        node.assert_sql(&format!(
+            "DELETE FROM game_import_meta WHERE family = '{family}' AND source_sha = '' AND file_hash = '' AND row_count = {count}"
+        ));
+    }
+    assert!(node.query_rows("SELECT * FROM game_import_meta").is_empty());
+}
+
+fn quest_cells() -> impl Iterator<Item = (u16, u16)> {
+    let x0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
+    let x1 = lyracore_shared::terrain::cell_index(1_400.0).unwrap();
+    let y0 = lyracore_shared::terrain::cell_index(1_150.0).unwrap();
+    let y1 = lyracore_shared::terrain::cell_index(1_250.0).unwrap();
+    (x0.min(x1)..=x0.max(x1)).flat_map(move |x| (y0.min(y1)..=y0.max(y1)).map(move |y| (x, y)))
+}
+
+fn quest_navigation_rows() -> String {
+    quest_cells()
+        .map(|(x, y)| format!("0,{x},{y},50,,"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+// Outdoor graveyard selection needs the area at the site of death.
+#[allow(dead_code)]
+pub fn stage_quest_graveyard_area(node: &Standalone) {
+    let cells: Vec<_> = quest_cells()
+        .map(|(x, y)| terrain_cell(x, y, vec![50.0; 145], 12))
+        .collect();
+    put_terrain_cells(node, 0, &cells);
+}
+
+#[allow(dead_code)]
+pub fn stage_quest_geometry(node: &Standalone) {
+    replace_navigation_rows(node, &quest_navigation_rows());
+    node.assert_call("debug_set_nav_enabled", &["true"]);
+}
+
+#[allow(dead_code)]
+pub fn stage_preceding_quest_geometry(node: &Standalone) {
+    node.assert_call("import_nav_chunks", &[&quest_navigation_rows()]);
+    node.assert_call("debug_set_nav_enabled", &["true"]);
+}
+
 /// One terrain cell as `debug_put_terrain_cells` takes it: 145 heights, no liquid.
 #[allow(dead_code)]
 pub fn terrain_cell(
@@ -110,6 +208,14 @@ pub fn put_terrain_cells(node: &Standalone, map_id: u32, cells: &[serde_json::Va
     }
 }
 
+#[allow(dead_code)]
+pub fn upgrade_playerbots(node: &mut Standalone, current: &[u8]) {
+    node.assert_call("debug_prepare_playerbots_upgrade", &[]);
+    node.publish_module_bytes(current);
+    // A publish keeps the running Shard. The pre-0.1 fixture predates its tick cursor.
+    node.insert_row("game_creature_tick_cursor", &[("id", &0), ("tick", &0)]);
+}
+
 /// Give a pinned predecessor's `game_pending_cast` row the columns Core added since, at their
 /// migration defaults.
 #[allow(dead_code)]
@@ -122,6 +228,8 @@ pub fn upgraded_pending_cast(
         ("cast_item_guid", "0"),
         ("began_at_micros", "0"),
         ("cast_time_ms", "0"),
+        ("explicit_self", "false"),
+        ("extras", "(none = ())"),
     ] {
         row.entry(field.into()).or_insert_with(|| default.into());
     }

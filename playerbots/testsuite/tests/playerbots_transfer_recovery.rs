@@ -20,6 +20,7 @@ fn fixture(name: &str, leader_x: &str) -> Fixture {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
     let mut bots = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
     bots.sort_by_key(|bot| bot["character_guid"].parse::<u64>().unwrap());

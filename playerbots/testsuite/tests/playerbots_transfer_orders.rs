@@ -61,6 +61,7 @@ fn setup(mode: u8) -> (Party, Instant) {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     for (count, class, role) in [("2", "1", "0"), ("1", "5", "1"), ("2", "8", "2")] {
         node.assert_call(
             "playerbots_spawn_class_role",

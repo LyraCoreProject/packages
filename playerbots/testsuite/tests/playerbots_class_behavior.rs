@@ -10,6 +10,7 @@ fn fixture(class: &str, role: &str, grouped: bool, fighting: bool) -> (Standalon
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["2", "1200", "1200", "50", class, role],
@@ -310,6 +311,7 @@ fn playerbots_priest_heals_at_the_quest_safe_position_before_resuming_travel() {
     node.publish_module();
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_class_role",
         &["1", "1200", "1200", "50", "5", "1"],
@@ -317,7 +319,7 @@ fn playerbots_priest_heals_at_the_quest_safe_position_before_resuming_travel() {
     let guid = node.query_rows("SELECT character_guid FROM pkg_playerbots_bot")[0]
         ["character_guid"]
         .clone();
-    node.assert_sql("DELETE FROM game_import_meta WHERE family = 'weather_seed'");
+    support::clear_initial_imports(&node);
     node.assert_call("playerbots_quest_loop_fixture_stage_named", &[&guid]);
     node.assert_call("playerbots_quest_fixture_admit_accept", &[&guid, "7"]);
     node.assert_call("playerbots_fixture_position", &[&guid, "1340"]);

@@ -82,6 +82,7 @@ fn fixture_role(name: &str, count: &str, role: &str) -> (Standalone, Vec<String>
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call(
         "playerbots_spawn_role",
         &[count, "1200", "1200", "50", role],
@@ -225,6 +226,8 @@ fn playerbots_an_accepted_attack_without_a_hit_does_not_clear_quest_stall() {
         &[bot, "false"],
     );
     node.assert_call("debug_set_nav_enabled", &["true"]);
+    // Melee swings can land through the wall. Keep attacks armed without resolving a hit.
+    node.clear_schedule("game_melee_schedule");
     node.assert_call("playerbots_fixture_blocked_quest", &[bot]);
     poll_until(POLL_TIMEOUT, || {
         !node
@@ -410,6 +413,7 @@ fn playerbots_an_admitted_sessionless_attack_faces_its_exact_target_before_swing
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("playerbots_spawn", &["4", "1200", "1200", "50"]);
 
     let mut bots = node.query_rows("SELECT character_guid, class, role FROM pkg_playerbots_bot");
@@ -836,6 +840,19 @@ fn playerbots_caught_turn_in_refusals_leave_inventory_and_rewards_unchanged() {
         assert_eq!(read_player(), player);
         assert_eq!(read_quest(), quest);
     }
+    // Core checks space for both rewards before consuming the collected item.
+    node.assert_call("playerbots_fixture_free_slot", &[bot]);
+    let one_free = inventory(&node, bot);
+    assert_eq!(one_free.len(), 15);
+    node.assert_call("playerbots_fixture_interact", &[bot, "false", "0"]);
+    assert!(
+        node.query_rows("SELECT outcome FROM pkg_playerbots_action WHERE quest_entry = 50910")[0]
+            ["outcome"]
+            .contains("inventoryFull")
+    );
+    assert_eq!(inventory(&node, bot), one_free);
+    assert_eq!(read_player(), player);
+    assert_eq!(read_quest(), quest);
     node.assert_call("playerbots_fixture_free_slot", &[bot]);
     node.assert_call("playerbots_fixture_interact", &[bot, "false", "0"]);
     assert_eq!(
@@ -1063,6 +1080,7 @@ fn playerbots_return_home_progress_survives_an_optional_grind_read_limit() {
     record_inputs(&node);
     node.assert_call("claim_operator", &[]);
     node.assert_call("install_guid_range", &["1000000"]);
+    support::install_caster_starts(&node);
     node.assert_call("debug_set_nav_enabled", &["true"]);
     node.assert_call("playerbots_load_stage", &["100", "1"]);
 
