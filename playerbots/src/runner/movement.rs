@@ -121,8 +121,9 @@ fn stand_off(state: &PlayerbotsRunner, candidate: Candidate) -> f32 {
     match candidate.id.action {
         Action::Move(MoveTarget::RecoveryPosition(_) | MoveTarget::AreaTrigger(_)) => 0.25,
         Action::Move(MoveTarget::Home) => 2.0,
-        Action::Move(MoveTarget::Entity(_) | MoveTarget::GameObject(_))
-            if candidate.id.reason == Reason::Quest && state.range_retry().is_some() =>
+        _ if state
+            .range_retry()
+            .is_some_and(|retry| retry.is_approach(candidate)) =>
         {
             0.25
         }

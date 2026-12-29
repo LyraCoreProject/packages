@@ -110,6 +110,28 @@ pub struct FailureRecord {
     pub at_micros: i64,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct RangeRetry {
+    pub id: decision::CandidateId,
+    pub moved: bool,
+}
+
+impl RangeRetry {
+    fn is_approach(self, candidate: Candidate) -> bool {
+        let target = match self.id.action {
+            Action::AcceptQuest(step) | Action::TurnInQuest(step) | Action::UseGameObject(step) => {
+                step.target
+            }
+            Action::LootCreature(step) | Action::LootGameObject(step) => step.target,
+            _ => return false,
+        };
+        candidate.id.reason == Reason::Quest
+            && candidate.id.objective == self.id.objective
+            && matches!(candidate.id.action,
+                Action::Move(MoveTarget::Entity(guid) | MoveTarget::GameObject(guid)) if guid == target)
+    }
+}
+
 #[derive(spacetimedb::SpacetimeType, Clone, Debug)]
 pub struct DeferredDestination {
     pub destination: Destination,
@@ -556,13 +578,20 @@ impl PlayerbotsRunner {
         self.last_outcome = RunnerOutcome::Refused(reason);
     }
 
-    pub(super) fn range_retry(&self) -> Option<decision::CandidateId> {
-        let retry = self.retry_candidate?;
-        (retry.reason == Reason::Quest
-            && retry.objective == self.objective_sequence
-            && self.failures.last()?.reason
+    pub(super) fn range_retry(&self) -> Option<RangeRetry> {
+        let id = self.retry_candidate?;
+        let failure = self.failures.last()?;
+        (id.reason == Reason::Quest
+            && id.objective == self.objective_sequence
+            && failure.reason
                 == Failure::ActionRefused(crate::actor::ActionRefusalKind::OutOfRange))
-        .then_some(retry)
+        .then(|| RangeRetry {
+            id,
+            moved: self
+                .movement_progress
+                .as_ref()
+                .is_some_and(|progress| progress.observed_micros > failure.at_micros),
+        })
     }
 
     fn refusal_retry_at(&mut self, reason: Failure, now: i64) -> i64 {
@@ -1431,6 +1460,7 @@ fn observe(
             state.last_outcome = RunnerOutcome::Cancelled;
         }
     }
+    let retry = state.range_retry();
     if let Some(fg) = &mut state.foreground {
         match &mut fg.running {
             Running::Movement(MovementRun {
@@ -1441,7 +1471,9 @@ fn observe(
                 let at = crate::actor::position(ctx, me);
                 let advanced = (at.x - *from_x).powi(2) + (at.y - *from_y).powi(2) > 0.05 * 0.05;
                 let arrived = distance(ctx, me, destination) <= 2.05;
-                if advanced || arrived {
+                // A close object can fail the sight check. Arrival alone cannot clear that refusal.
+                let closing_in = retry.is_some_and(|retry| retry.is_approach(fg.candidate));
+                if advanced || (arrived && !closing_in) {
                     state.last_stall_check_micros = now;
                     state.retry_count = 0;
                     state.movement_progress = Some(MovementProgress {

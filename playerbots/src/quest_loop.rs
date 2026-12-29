@@ -62,11 +62,12 @@ fn interaction_node(
     approach: MoveTarget,
     distance_sq: f32,
     objective: u64,
-    retry: Option<super::decision::CandidateId>,
+    retry: Option<super::runner::RangeRetry>,
 ) -> ActionNode {
     let mut interaction = node(action, objective);
-    let radius = interaction_range(action, approach, retry == Some(interaction.candidate.id));
-    if distance_sq > radius * radius {
+    let retry = retry.filter(|retry| retry.id == interaction.candidate.id);
+    let radius = interaction_range(action, approach, retry.is_some());
+    if distance_sq > radius * radius || retry.is_some_and(|retry| !retry.moved) {
         interaction
             .prerequisites
             .push(node(Action::Move(approach), objective));
@@ -908,7 +909,19 @@ mod tests {
             );
             let near = interaction_node(action, approach, 4.0_f32.powi(2), 7, None);
             assert!(near.prerequisites.is_empty());
-            let retry = Some(near.candidate.id);
+            let mut refusal = super::super::runner::RangeRetry {
+                id: near.candidate.id,
+                moved: false,
+            };
+            assert_eq!(
+                interaction_node(action, approach, 0.25, 7, Some(refusal)).prerequisites[0]
+                    .candidate
+                    .id
+                    .action,
+                Action::Move(approach)
+            );
+            refusal.moved = true;
+            let retry = Some(refusal);
             assert_eq!(
                 interaction_node(action, approach, 16.0, 7, retry)
                     .prerequisites
