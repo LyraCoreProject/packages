@@ -3,9 +3,11 @@
 use crate::tables::{
     game_character_quest, game_creature_loot, game_creature_quest, game_gameobject_loot,
     game_gameobject_quest, game_gameobject_template, game_item_template, game_quest_cast_objective,
-    game_quest_event_requirement, game_quest_objective, game_quest_template, game_world_entity,
+    game_quest_event_requirement, game_quest_objective, game_quest_template,
 };
 use spacetimedb::{table, ReducerContext, Table};
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 pub const CATALOG_NAME: &str = "starting-areas-supported-v3";
 pub const CATALOG_REVISION: u64 = 3;
@@ -1351,8 +1353,7 @@ pub(super) fn clear_private_fixture_catalog(ctx: &ReducerContext) -> Result<(), 
     Ok(())
 }
 
-/// Recheck observed catalog inputs at most once per interval for the whole Shard. Every admission
-/// still reads the current quest, relation, objective, loot, and destination rows it depends on.
+/// Recheck observed catalog inputs at most once per interval for the whole Shard.
 pub(super) fn ensure_catalog(ctx: &ReducerContext) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
     if ctx
@@ -1759,74 +1760,88 @@ fn executor_gate(
     }
 }
 
-fn inspect(
-    ctx: &ReducerContext,
-    character_guid: u64,
-    quest_entry: u32,
-    admission_kind: AdmissionKind,
-) -> Result<QuestAdmission, AdmissionRefusal> {
-    ensure_catalog(ctx);
-    let quest = ctx
-        .db
-        .pkg_playerbots_catalog_quest()
-        .quest_entry()
-        .find(quest_entry)
-        .ok_or_else(|| {
-            missing(
-                MissingCapability::MissingCatalog,
-                "quest is not in the supported catalog",
-            )
-        })?;
-    let template = ctx
-        .db
-        .game_quest_template()
-        .entry()
-        .find(quest_entry)
-        .ok_or_else(|| {
-            missing(
-                MissingCapability::MissingQuestTemplate,
-                "quest template is absent",
-            )
-        })?;
-    if (
-        template.min_level,
-        template.required_races,
-        template.required_classes,
-        template.prev_quest_id,
-    ) != (
-        quest.min_level,
-        quest.required_races,
-        quest.required_classes,
-        quest.prerequisite_quest,
-    ) {
-        return Err(missing(
-            MissingCapability::ChangedEligibility,
-            "live quest eligibility differs from the catalog",
-        ));
-    }
-    let character = ctx
-        .db
-        .game_world_entity()
-        .guid()
-        .find(character_guid)
-        .ok_or_else(|| AdmissionRefusal::Ineligible("Character is not in the world".to_string()))?;
-    if admission_kind == AdmissionKind::Available {
-        crate::actor::quest_acceptance(ctx, &character, &template)
-            .map_err(AdmissionRefusal::Ineligible)?;
-        let at = crate::actor::position(ctx, &character);
-        if !quest.start_destinations.is_empty()
-            && !quest.start_destinations.iter().any(|destination| {
-                (destination.map_id, destination.instance_id)
-                    == (character.map_id, character.instance_id)
-                    && (destination.x - at.x).hypot(destination.y - at.y)
-                        <= AVAILABLE_QUEST_RADIUS_YD
-            })
-        {
-            return Err(AdmissionRefusal::Ineligible(
-                "quest giver is outside the local search area".to_string(),
-            ));
+// The runner refreshes the catalog before the batch. Only definition rows are shared.
+#[derive(Default)]
+pub(super) struct Catalog {
+    reference_revision: OnceCell<String>,
+    quests: BTreeMap<u32, Option<CatalogEntry>>,
+    order: Option<Vec<u32>>,
+}
+
+struct CatalogEntry {
+    quest: PlayerbotsCatalogQuest,
+    template: OnceCell<Option<crate::tables::QuestTemplate>>,
+    objectives: OnceCell<Result<QuestObjectives, AdmissionRefusal>>,
+}
+
+impl CatalogEntry {
+    fn new(quest: PlayerbotsCatalogQuest) -> Self {
+        Self {
+            quest,
+            template: OnceCell::new(),
+            objectives: OnceCell::new(),
         }
     }
+}
+
+impl Catalog {
+    fn reference_revision(&self, ctx: &ReducerContext) -> &str {
+        self.reference_revision.get_or_init(|| {
+            ctx.db
+                .pkg_playerbots_quest_catalog()
+                .revision()
+                .find(CATALOG_REVISION)
+                .map_or_else(
+                    || "unknown".to_string(),
+                    |header| header.reference_source_revision,
+                )
+        })
+    }
+
+    fn entry(&mut self, ctx: &ReducerContext, entry: u32) -> Option<&CatalogEntry> {
+        self.quests
+            .entry(entry)
+            .or_insert_with(|| {
+                ctx.db
+                    .pkg_playerbots_catalog_quest()
+                    .quest_entry()
+                    .find(entry)
+                    .map(CatalogEntry::new)
+            })
+            .as_ref()
+    }
+
+    fn ordered(&mut self, ctx: &ReducerContext) -> Vec<u32> {
+        self.order
+            .get_or_insert_with(|| {
+                ctx.db
+                    .pkg_playerbots_catalog_quest()
+                    .by_order()
+                    .filter((CATALOG_REVISION, 0u16..=u16::MAX))
+                    .take(CATALOG_WALK_LIMIT)
+                    .map(|quest| {
+                        let entry = quest.quest_entry;
+                        self.quests
+                            .entry(entry)
+                            .or_insert_with(|| Some(CatalogEntry::new(quest)));
+                        entry
+                    })
+                    .collect()
+            })
+            .clone()
+    }
+}
+
+struct QuestObjectives {
+    core: Vec<crate::tables::QuestObjective>,
+    catalog: Vec<PlayerbotsCatalogObjective>,
+}
+
+fn read_objectives(
+    ctx: &ReducerContext,
+    quest: &PlayerbotsCatalogQuest,
+) -> Result<QuestObjectives, AdmissionRefusal> {
+    let quest_entry = quest.quest_entry;
     if !relation_exists(
         ctx,
         quest.start_kind,
@@ -1892,8 +1907,89 @@ fn inspect(
             "core objective count differs from the catalog",
         ));
     }
+    Ok(QuestObjectives { core, catalog })
+}
+
+fn inspect(
+    ctx: &ReducerContext,
+    catalog: &mut Catalog,
+    character_guid: u64,
+    quest_entry: u32,
+    admission_kind: AdmissionKind,
+) -> Result<QuestAdmission, AdmissionRefusal> {
+    let active = if admission_kind == AdmissionKind::Held {
+        Some(
+            crate::actor::character_quest(ctx, character_guid, quest_entry)
+                .filter(|row| !row.rewarded && !row.failed)
+                .ok_or_else(|| AdmissionRefusal::Ineligible("quest is not active".to_string()))?,
+        )
+    } else {
+        None
+    };
+    let row = catalog.entry(ctx, quest_entry).ok_or_else(|| {
+        missing(
+            MissingCapability::MissingCatalog,
+            "quest is not in the supported catalog",
+        )
+    })?;
+    let quest = &row.quest;
+    let template = row
+        .template
+        .get_or_init(|| ctx.db.game_quest_template().entry().find(quest_entry))
+        .as_ref()
+        .ok_or_else(|| {
+            missing(
+                MissingCapability::MissingQuestTemplate,
+                "quest template is absent",
+            )
+        })?;
+    if (
+        template.min_level,
+        template.required_races,
+        template.required_classes,
+        template.prev_quest_id,
+    ) != (
+        quest.min_level,
+        quest.required_races,
+        quest.required_classes,
+        quest.prerequisite_quest,
+    ) {
+        return Err(missing(
+            MissingCapability::ChangedEligibility,
+            "live quest eligibility differs from the catalog",
+        ));
+    }
+    let character = crate::actor::live_entity(ctx, character_guid)
+        .map_err(|_| AdmissionRefusal::Ineligible("Character is not in the world".to_string()))?;
+    let held = if admission_kind == AdmissionKind::Available {
+        let held = crate::actor::quest_acceptance(ctx, &character, template)
+            .map_err(AdmissionRefusal::Ineligible)?;
+        let at = crate::actor::position(ctx, &character);
+        if !quest.start_destinations.is_empty()
+            && !quest.start_destinations.iter().any(|destination| {
+                (destination.map_id, destination.instance_id)
+                    == (character.map_id, character.instance_id)
+                    && (destination.x - at.x).hypot(destination.y - at.y)
+                        <= AVAILABLE_QUEST_RADIUS_YD
+            })
+        {
+            return Err(AdmissionRefusal::Ineligible(
+                "quest giver is outside the local search area".to_string(),
+            ));
+        }
+        held
+    } else {
+        active
+    };
+    let objectives = row
+        .objectives
+        .get_or_init(|| read_objectives(ctx, quest))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let QuestObjectives { core, catalog } = objectives;
+    let talk_only = catalog.len() == 1 && catalog[0].kind == CatalogObjectiveKind::TalkOnly;
     let mut gated = Vec::with_capacity(catalog.len());
-    for catalog_objective in &catalog {
+    for catalog_objective in catalog {
         let core_objective = core
             .iter()
             .find(|objective| objective.obj_index == catalog_objective.objective_index);
@@ -1901,13 +1997,12 @@ fn inspect(
             ctx,
             &character,
             admission_kind,
-            &quest,
+            quest,
             catalog_objective,
             core_objective,
         )?;
         gated.push((catalog_objective, source));
     }
-    let held = crate::actor::character_quest(ctx, character_guid, quest_entry);
     let (selected, source) = gated
         .iter()
         .find(|(objective, _)| {
@@ -1983,16 +2078,24 @@ fn inspect(
             "start giver has no stored destination",
         ));
     }
-    let actual_ender = current_catalog_destination(
-        ctx,
-        EntityDefinition {
-            kind: quest.actual_ender_kind,
-            entry: quest.actual_ender_entry,
-        },
-        &quest.actual_ender_destinations,
-        character.map_id,
-        character.instance_id,
-    )
+    let actual_ender = if admission_kind == AdmissionKind::Available
+        && quest.start_kind == quest.actual_ender_kind
+        && quest.start_entry == quest.actual_ender_entry
+        && quest.start_destinations == quest.actual_ender_destinations
+    {
+        start.clone()
+    } else {
+        current_catalog_destination(
+            ctx,
+            EntityDefinition {
+                kind: quest.actual_ender_kind,
+                entry: quest.actual_ender_entry,
+            },
+            &quest.actual_ender_destinations,
+            character.map_id,
+            character.instance_id,
+        )
+    }
     .or_else(|| {
         retained
             .as_ref()
@@ -2048,39 +2151,41 @@ fn inspect(
         actual_ender,
         destination,
         destination_evidence_revision: selected.destination_evidence_revision.clone(),
-        content_revision: quest.content_revision,
+        content_revision: quest.content_revision.clone(),
         work_area: selected.work_area.clone(),
     })
 }
 
-#[cfg_attr(
-    not(feature = "debug_reducers"),
-    allow(
-        dead_code,
-        reason = "available-quest admission is driven by the durable catalog fixture"
-    )
-)]
+#[cfg(feature = "debug_reducers")]
 pub(super) fn admit_available(
     ctx: &ReducerContext,
     character_guid: u64,
     quest_entry: u32,
 ) -> Result<QuestAdmission, AdmissionRefusal> {
-    inspect(ctx, character_guid, quest_entry, AdmissionKind::Available)
+    ensure_catalog(ctx);
+    inspect(
+        ctx,
+        &mut Catalog::default(),
+        character_guid,
+        quest_entry,
+        AdmissionKind::Available,
+    )
 }
 
+#[cfg(feature = "debug_reducers")]
 pub(super) fn admit_held(
     ctx: &ReducerContext,
     character_guid: u64,
     quest_entry: u32,
 ) -> Result<QuestAdmission, AdmissionRefusal> {
-    let held = crate::actor::character_quest(ctx, character_guid, quest_entry)
-        .is_some_and(|row| !row.rewarded && !row.failed);
-    if !held {
-        return Err(AdmissionRefusal::Ineligible(
-            "quest is not active".to_string(),
-        ));
-    }
-    inspect(ctx, character_guid, quest_entry, AdmissionKind::Held)
+    ensure_catalog(ctx);
+    inspect(
+        ctx,
+        &mut Catalog::default(),
+        character_guid,
+        quest_entry,
+        AdmissionKind::Held,
+    )
 }
 
 fn deferred_admission(
@@ -2099,15 +2204,27 @@ fn deferred_admission(
 
 pub(super) fn reconcile_active(
     ctx: &ReducerContext,
+    catalog: &mut Catalog,
     character_guid: u64,
     deferred: &[super::runner::DeferredDestination],
 ) -> ReconcileResult {
-    ensure_catalog(ctx);
-    let reconsider = ctx
+    let previous = ctx
         .db
         .pkg_playerbots_quest_admission()
         .character_guid()
-        .find(character_guid)
+        .find(character_guid);
+    let replacing = previous.is_some();
+    let record = |considered, selected, refusal: Option<&AdmissionRefusal>| {
+        write_admission(
+            ctx,
+            character_guid,
+            replacing,
+            considered,
+            selected,
+            refusal,
+        )
+    };
+    let reconsider = previous
         .filter(|row| row.missing_capability.is_some())
         .map(|row| row.considered_quest);
     let retained = ctx
@@ -2116,7 +2233,7 @@ pub(super) fn reconcile_active(
         .character_guid()
         .find(character_guid)
         .map(|row| row.quest_entry);
-    let mut active: Vec<_> = ctx
+    let active: Vec<_> = ctx
         .db
         .game_character_quest()
         .by_character_active()
@@ -2126,18 +2243,31 @@ pub(super) fn reconcile_active(
     if active.len() > crate::actor::MAX_QUEST_LOG_SIZE {
         return ReconcileResult::ReadLimit;
     }
-    let catalog = ctx.db.pkg_playerbots_catalog_quest();
     let mut retained_available = retained
         .filter(|entry| !active.iter().any(|quest| quest.quest_entry == *entry))
-        .and_then(|entry| catalog.quest_entry().find(entry))
-        .filter(|quest| quest.catalog_revision == CATALOG_REVISION)
-        .and_then(|quest| admit_available(ctx, character_guid, quest.quest_entry).ok())
+        .filter(|entry| {
+            catalog
+                .entry(ctx, *entry)
+                .is_some_and(|row| row.quest.catalog_revision == CATALOG_REVISION)
+        })
+        .and_then(|entry| {
+            inspect(
+                ctx,
+                catalog,
+                character_guid,
+                entry,
+                AdmissionKind::Available,
+            )
+            .ok()
+        })
         .filter(|admission| !deferred_admission(admission, deferred));
     let mut held: Vec<_> = active
-        .drain(..)
-        .filter_map(|row| catalog.quest_entry().find(row.quest_entry))
-        .filter(|quest| quest.catalog_revision == CATALOG_REVISION)
-        .map(|quest| (quest.quest_entry, quest.catalog_order))
+        .into_iter()
+        .filter_map(|row| {
+            let quest = &catalog.entry(ctx, row.quest_entry)?.quest;
+            (quest.catalog_revision == CATALOG_REVISION)
+                .then_some((quest.quest_entry, quest.catalog_order))
+        })
         .collect();
     held.sort_by_key(|(entry, order)| {
         (
@@ -2149,27 +2279,15 @@ pub(super) fn reconcile_active(
     });
     let mut first_refusal = None;
     for (entry, _) in held {
-        match admit_held(ctx, character_guid, entry) {
+        match inspect(ctx, catalog, character_guid, entry, AdmissionKind::Held) {
             Ok(admission) if deferred_admission(&admission, deferred) => {}
             Ok(admission) => {
                 // An expired retry must not replace the retained Bot Objective for another quest giver.
                 let admission = retained_available.take().unwrap_or(admission);
                 if let Some((considered, refusal)) = first_refusal.as_ref() {
-                    record_admission(
-                        ctx,
-                        character_guid,
-                        *considered,
-                        Some(admission.quest_entry),
-                        Some(refusal),
-                    );
+                    record(*considered, Some(admission.quest_entry), Some(refusal));
                 } else {
-                    record_admission(
-                        ctx,
-                        character_guid,
-                        admission.quest_entry,
-                        Some(admission.quest_entry),
-                        None,
-                    );
+                    record(admission.quest_entry, Some(admission.quest_entry), None);
                 }
                 return ReconcileResult::Found(admission);
             }
@@ -2180,15 +2298,10 @@ pub(super) fn reconcile_active(
         }
     }
     if let Some((entry, refusal)) = first_refusal.as_ref() {
-        record_admission(ctx, character_guid, *entry, None, Some(refusal));
+        record(*entry, None, Some(refusal));
         return ReconcileResult::Missing;
     }
-    let mut entries: Vec<_> = catalog
-        .by_order()
-        .filter((CATALOG_REVISION, 0u16..=u16::MAX))
-        .take(CATALOG_WALK_LIMIT)
-        .map(|quest| quest.quest_entry)
-        .collect();
+    let mut entries = catalog.ordered(ctx);
     if let Some(admission) = &retained_available {
         if !entries.contains(&admission.quest_entry) {
             entries.push(admission.quest_entry);
@@ -2196,15 +2309,27 @@ pub(super) fn reconcile_active(
     }
     let mut available_refusal = None;
     for entry in entries {
-        match admit_available(ctx, character_guid, entry) {
+        let admission =
+            if let Some(quest) = retained_available.take_if(|quest| quest.quest_entry == entry) {
+                Ok(quest)
+            } else {
+                inspect(
+                    ctx,
+                    catalog,
+                    character_guid,
+                    entry,
+                    AdmissionKind::Available,
+                )
+            };
+        match admission {
             Ok(admission) if deferred_admission(&admission, deferred) => {}
             Ok(admission) => {
                 let admission = retained_available.take().unwrap_or(admission);
                 let entry = admission.quest_entry;
                 if let Some((considered, refusal)) = available_refusal.as_ref() {
-                    record_admission(ctx, character_guid, *considered, Some(entry), Some(refusal));
+                    record(*considered, Some(entry), Some(refusal));
                 } else {
-                    record_admission(ctx, character_guid, entry, Some(entry), None);
+                    record(entry, Some(entry), None);
                 }
                 return ReconcileResult::Found(admission);
             }
@@ -2215,26 +2340,19 @@ pub(super) fn reconcile_active(
         }
     }
     if let Some((entry, refusal)) = available_refusal.as_ref() {
-        record_admission(ctx, character_guid, *entry, None, Some(refusal));
+        record(*entry, None, Some(refusal));
     }
     ReconcileResult::Missing
 }
 
 pub(super) fn retain(
     ctx: &ReducerContext,
+    catalog: &Catalog,
     character_guid: u64,
     runner_objective_identity: u64,
     admission: QuestAdmission,
 ) {
-    let reference_source_revision = ctx
-        .db
-        .pkg_playerbots_quest_catalog()
-        .revision()
-        .find(CATALOG_REVISION)
-        .map_or_else(
-            || "unknown".to_string(),
-            |header| header.reference_source_revision,
-        );
+    let reference_source_revision = catalog.reference_revision(ctx).to_owned();
     let row = PlayerbotsQuestObjective {
         character_guid,
         runner_objective_identity,
@@ -2261,18 +2379,11 @@ pub(super) fn retain(
 
 pub(super) fn retained_matches(
     ctx: &ReducerContext,
+    catalog: &Catalog,
     character_guid: u64,
     admission: &QuestAdmission,
 ) -> bool {
-    let reference_source_revision = ctx
-        .db
-        .pkg_playerbots_quest_catalog()
-        .revision()
-        .find(CATALOG_REVISION)
-        .map_or_else(
-            || "unknown".to_string(),
-            |header| header.reference_source_revision,
-        );
+    let reference_source_revision = catalog.reference_revision(ctx);
     ctx.db
         .pkg_playerbots_quest_objective()
         .character_guid()
@@ -2321,9 +2432,34 @@ pub(super) fn active_wait_until(ctx: &ReducerContext, character_guid: u64) -> Op
         .then_some(admission.wait_until_micros)
 }
 
+#[cfg(feature = "debug_reducers")]
 pub(super) fn record_admission(
     ctx: &ReducerContext,
     character_guid: u64,
+    considered_quest: u32,
+    selected_quest: Option<u32>,
+    refusal: Option<&AdmissionRefusal>,
+) {
+    let replacing = ctx
+        .db
+        .pkg_playerbots_quest_admission()
+        .character_guid()
+        .find(character_guid)
+        .is_some();
+    write_admission(
+        ctx,
+        character_guid,
+        replacing,
+        considered_quest,
+        selected_quest,
+        refusal,
+    )
+}
+
+fn write_admission(
+    ctx: &ReducerContext,
+    character_guid: u64,
+    replacing: bool,
     considered_quest: u32,
     selected_quest: Option<u32>,
     refusal: Option<&AdmissionRefusal>,
@@ -2358,7 +2494,7 @@ pub(super) fn record_admission(
         wait_until_micros,
     };
     let rows = ctx.db.pkg_playerbots_quest_admission();
-    if rows.character_guid().find(character_guid).is_some() {
+    if replacing {
         rows.character_guid().update(row);
     } else {
         rows.insert(row);

@@ -769,6 +769,16 @@ crate::game_hook!(on_shard_start, fn playerbots_shard_started(ctx, _payload) {
     }
 });
 
+#[derive(Default)]
+struct Batch {
+    catalog: super::quest_catalog::Catalog,
+    kits: super::provisioning::Kits,
+    #[cfg(feature = "debug_reducers")]
+    timing: std::cell::OnceCell<bool>,
+    #[cfg(feature = "debug_reducers")]
+    profile: std::cell::OnceCell<bool>,
+}
+
 pub(super) fn pass(ctx: &ReducerContext) {
     super::ensure_defaults(ctx);
     if super::capacity::require_capacity(ctx).is_err() {
@@ -795,6 +805,7 @@ pub(super) fn pass(ctx: &ReducerContext) {
     let due = due_batch(ctx, now);
     let guids = due.iter().map(|b| b.character_guid).collect();
     let count = due.len();
+    let mut batch = Batch::default();
     for mut bot in due {
         let mut state = PlayerbotsRunner::load(ctx, bot.character_guid)
             .unwrap_or_else(|| PlayerbotsRunner::initial(bot.character_guid, now));
@@ -838,15 +849,19 @@ pub(super) fn pass(ctx: &ReducerContext) {
                         super::goals::record_legacy_wait(ctx, bot.character_guid, now);
                         state.save(ctx);
                     }
-                    LegacyPass::Transfer { return_home } => run(ctx, &bot, state, now, return_home),
+                    LegacyPass::Transfer { return_home } => run(
+                        ctx,
+                        &mut batch,
+                        &bot,
+                        state,
+                        now,
+                        return_home,
+                        ctx.db.game_world_entity().guid().find(bot.character_guid),
+                    ),
                 },
-                Controller::RecordOnly => {
-                    let _ = super::goals::body(ctx, &bot, now);
-                    run(ctx, &bot, state, now, false);
-                }
-                Controller::Cohort => {
-                    let _ = super::goals::body(ctx, &bot, now);
-                    run(ctx, &bot, state, now, false);
+                Controller::RecordOnly | Controller::Cohort => {
+                    let body = super::goals::body(ctx, &bot, now);
+                    run(ctx, &mut batch, &bot, state, now, false, body);
                 }
                 Controller::Frozen => {
                     state.save(ctx);
@@ -1118,6 +1133,7 @@ fn companion_destination(
 
 fn objective(
     ctx: &ReducerContext,
+    catalog: &mut super::quest_catalog::Catalog,
     bot: &PlayerbotsBot,
     me: &crate::tables::WorldEntity,
     party: Option<&super::companion::Party>,
@@ -1152,6 +1168,7 @@ fn objective(
     } else if party.is_none() && !returning_home {
         match super::quest_catalog::reconcile_active(
             ctx,
+            catalog,
             bot.character_guid,
             &state.deferred_destinations,
         ) {
@@ -1171,12 +1188,13 @@ fn objective(
             z: admission.destination.z,
             geometry_revision: None,
         };
-        let changed = !super::quest_catalog::retained_matches(ctx, bot.character_guid, &admission)
-            || state.objective.as_ref().is_none_or(|objective| {
-                objective.kind != ObjectiveKind::Quest
-                    || objective.destination != destination
-                    || objective.catalog_revision != super::quest_catalog::CATALOG_REVISION
-            });
+        let changed =
+            !super::quest_catalog::retained_matches(ctx, catalog, bot.character_guid, &admission)
+                || state.objective.as_ref().is_none_or(|objective| {
+                    objective.kind != ObjectiveKind::Quest
+                        || objective.destination != destination
+                        || objective.catalog_revision != super::quest_catalog::CATALOG_REVISION
+                });
         if changed {
             let transferred_identity = state
                 .transfer_checkpoint
@@ -1219,7 +1237,7 @@ fn objective(
                 state.last_stall_check_micros = now;
                 identity
             };
-            super::quest_catalog::retain(ctx, bot.character_guid, identity, admission);
+            super::quest_catalog::retain(ctx, catalog, bot.character_guid, identity, admission);
             state.companion_leader_guid = None;
             state.companion_heal_target_guid = None;
             state.companion_fight_target_guid = None;
@@ -1529,23 +1547,34 @@ fn admit_exact_target(
 
 fn run(
     ctx: &ReducerContext,
+    batch: &mut Batch,
     bot: &PlayerbotsBot,
     mut state: PlayerbotsRunner,
     now: i64,
     return_home: bool,
+    body: Option<crate::tables::WorldEntity>,
 ) {
     #[cfg(feature = "debug_reducers")]
-    let _decision_time = super::config_parsed(ctx, "decision_timing", false).then(|| {
-        spacetimedb::log_stopwatch::LogStopwatch::new(&format!(
-            "playerbots_decision guid={} generation={} observed_micros={now}",
-            bot.character_guid, state.generation
-        ))
-    });
+    let _decision_time = batch
+        .timing
+        .get_or_init(|| super::config_parsed(ctx, "decision_timing", false))
+        .then(|| {
+            spacetimedb::log_stopwatch::LogStopwatch::new(&format!(
+                "playerbots_decision guid={} generation={} observed_micros={now}",
+                bot.character_guid, state.generation
+            ))
+        });
     #[cfg(feature = "debug_reducers")]
-    let mut profile =
-        super::profiling::Decision::start(ctx, bot.character_guid, state.generation, now);
+    let mut profile = super::profiling::Decision::start(
+        *batch
+            .profile
+            .get_or_init(|| super::config_parsed(ctx, "decision_profile", false)),
+        bot.character_guid,
+        state.generation,
+        now,
+    );
     let owns_runner = matches!(bot.controller, Controller::Legacy | Controller::Cohort);
-    let Some(me) = ctx.db.game_world_entity().guid().find(bot.character_guid) else {
+    let Some(me) = body else {
         state.chosen = Some(Candidate {
             id: decision::CandidateId {
                 action: Action::Hold,
@@ -1766,6 +1795,7 @@ fn run(
         .cloned();
     let quest_read_limited = objective(
         ctx,
+        &mut batch.catalog,
         bot,
         &me,
         party.as_ref(),
@@ -2727,7 +2757,7 @@ fn run(
     {
         #[cfg(feature = "debug_reducers")]
         profile.phase("provisioning");
-        match super::provisioning::reconcile_due(ctx, bot, now) {
+        match super::provisioning::reconcile_due(ctx, bot, now, &mut batch.kits) {
             super::provisioning::ReconcileStep::Ready
             | super::provisioning::ReconcileStep::Recorded => {}
             super::provisioning::ReconcileStep::Worked => {

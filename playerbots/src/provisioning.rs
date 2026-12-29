@@ -297,17 +297,23 @@ fn profile_limit(detail: impl Into<String>) -> ProvisionRefusal {
     }
 }
 
-pub(super) fn profile_actions(
+#[derive(Default)]
+pub(super) struct Kits {
+    by_level: std::collections::BTreeMap<(u8, u8, u32), Result<Kit, ProvisionRefusal>>,
+}
+
+#[derive(Default)]
+struct Kit {
+    spells: Vec<ProvisionAction>,
+    reagents: Vec<ProvisionAction>,
+}
+
+fn read_kit(
     ctx: &ReducerContext,
     bot: &PlayerbotsBot,
-) -> Result<Vec<ProvisionAction>, ProvisionRefusal> {
-    let gear = item(ProvisionItemKind::Gear, weapon(bot.class), 1);
-    let bag = item(ProvisionItemKind::Bag, BAG, 4);
-    let mut actions = vec![
-        ProvisionAction::RecoverHealth,
-        ProvisionAction::RecoverPower,
-        ProvisionAction::Skill(preferred_skill(bot.class)),
-    ];
+    level: u32,
+) -> Result<Kit, ProvisionRefusal> {
+    let mut kit = Kit::default();
     let mut spells: Vec<_> = ctx
         .db
         .pkg_playerbots_kit()
@@ -324,12 +330,6 @@ pub(super) fn profile_actions(
     }
     spells.sort_unstable();
     spells.dedup();
-    let level = ctx
-        .db
-        .game_world_entity()
-        .guid()
-        .find(bot.character_guid)
-        .map_or(0, |entity| entity.level);
     let mut reagents: Vec<(u32, u32)> = vec![];
     for spell in spells {
         let mut highest = spell;
@@ -342,7 +342,7 @@ pub(super) fn profile_actions(
                     .find(rank)
                     .is_none_or(|row| u32::from(row.spell_level) <= level)
             {
-                actions.push(ProvisionAction::Spell(rank));
+                kit.spells.push(ProvisionAction::Spell(rank));
                 highest = rank;
             }
         }
@@ -361,6 +361,34 @@ pub(super) fn profile_actions(
             }
         }
     }
+    reagents.sort_unstable();
+    kit.reagents
+        .extend(reagents.into_iter().map(|(entry, target)| {
+            ProvisionAction::Item(item(ProvisionItemKind::Reagent, entry, target))
+        }));
+    Ok(kit)
+}
+
+pub(super) fn profile_actions(
+    ctx: &ReducerContext,
+    bot: &PlayerbotsBot,
+    level: u32,
+    kits: &mut Kits,
+) -> Result<Vec<ProvisionAction>, ProvisionRefusal> {
+    let gear = item(ProvisionItemKind::Gear, weapon(bot.class), 1);
+    let bag = item(ProvisionItemKind::Bag, BAG, 4);
+    let mut actions = vec![
+        ProvisionAction::RecoverHealth,
+        ProvisionAction::RecoverPower,
+        ProvisionAction::Skill(preferred_skill(bot.class)),
+    ];
+    let kit = kits
+        .by_level
+        .entry((bot.class, bot.role, level))
+        .or_insert_with(|| read_kit(ctx, bot, level))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    actions.extend_from_slice(&kit.spells);
     let tree = preferred_talent_tree(bot.class, bot.role);
     actions.push(ProvisionAction::Talent(ProvisionTalent {
         preferred_tree: tree,
@@ -396,10 +424,7 @@ pub(super) fn profile_actions(
             200,
         )));
     }
-    reagents.sort_unstable();
-    actions.extend(reagents.into_iter().map(|(entry, target)| {
-        ProvisionAction::Item(item(ProvisionItemKind::Reagent, entry, target))
-    }));
+    actions.extend_from_slice(&kit.reagents);
     actions.extend([
         ProvisionAction::Item(item(ProvisionItemKind::Supply, BANDAGE, 5)),
         ProvisionAction::Item(item(ProvisionItemKind::Supply, HEARTHSTONE, 1)),
@@ -632,7 +657,12 @@ fn finish_cycle(state: &mut PlayerbotsProvisioning, now: i64) {
 
 /// Perform at most one admitted profile mutation. `Worked` consumes the runner tick. A recorded
 /// refusal, deferral, or stop backs off and lets the runner continue its selected action.
-pub(super) fn reconcile_due(ctx: &ReducerContext, bot: &PlayerbotsBot, now: i64) -> ReconcileStep {
+pub(super) fn reconcile_due(
+    ctx: &ReducerContext,
+    bot: &PlayerbotsBot,
+    now: i64,
+    kits: &mut Kits,
+) -> ReconcileStep {
     if bot.controller != Controller::Cohort
         || crate::actor::sessionless_action_gate(ctx, bot.character_guid).is_err()
     {
@@ -691,7 +721,7 @@ pub(super) fn reconcile_due(ctx: &ReducerContext, bot: &PlayerbotsBot, now: i64)
         return ReconcileStep::Recorded;
     }
 
-    let actions = match profile_actions(ctx, bot) {
+    let actions = match profile_actions(ctx, bot, entity.level, kits) {
         Ok(actions) => actions,
         Err(refusal) => {
             let action = ProvisionAction::Audit;
