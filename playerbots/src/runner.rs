@@ -25,6 +25,7 @@ const COMPANION_BATCH_LIMIT: usize = 16;
 const COMBAT_BATCH_LIMIT: usize = 64;
 const CONTROLLER_MIGRATION_BATCH_LIMIT: usize = 16;
 const INTERVAL: i64 = 1_000_000;
+const DUE_TOLERANCE_MICROS: i64 = 50_000;
 const OBJECTIVE_LIFETIME: i64 = 120_000_000;
 const DEFER_INTERVAL: i64 = 30_000_000;
 const HISTORY_LIMIT: usize = 8;
@@ -108,6 +109,28 @@ pub enum Failure {
 pub struct FailureRecord {
     pub reason: Failure,
     pub at_micros: i64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RangeRetry {
+    pub id: decision::CandidateId,
+    pub moved: bool,
+}
+
+impl RangeRetry {
+    fn is_approach(self, candidate: Candidate) -> bool {
+        let target = match self.id.action {
+            Action::AcceptQuest(step) | Action::TurnInQuest(step) | Action::UseGameObject(step) => {
+                step.target
+            }
+            Action::LootCreature(step) | Action::LootGameObject(step) => step.target,
+            _ => return false,
+        };
+        candidate.id.reason == Reason::Quest
+            && candidate.id.objective == self.id.objective
+            && matches!(candidate.id.action,
+                Action::Move(MoveTarget::Entity(guid) | MoveTarget::GameObject(guid)) if guid == target)
+    }
 }
 
 #[derive(spacetimedb::SpacetimeType, Clone, Debug)]
@@ -556,6 +579,29 @@ impl PlayerbotsRunner {
         self.last_outcome = RunnerOutcome::Refused(reason);
     }
 
+    pub(super) fn range_retry(&self) -> Option<RangeRetry> {
+        let id = self.retry_candidate?;
+        let failure = self.failures.last()?;
+        (id.reason == Reason::Quest
+            && id.objective == self.objective_sequence
+            && failure.reason
+                == Failure::ActionRefused(crate::actor::ActionRefusalKind::OutOfRange))
+        .then(|| RangeRetry {
+            id,
+            moved: self
+                .movement_progress
+                .as_ref()
+                .is_some_and(|progress| progress.observed_micros > failure.at_micros),
+        })
+    }
+
+    fn travel_ready(&self, now: i64) -> bool {
+        // A slightly early turn must not replace ordinary travel with Hold. Keep explicit waits.
+        self.next_eligible_micros <= now
+            || (self.next_eligible_micros == self.observed_micros.saturating_add(INTERVAL)
+                && self.next_eligible_micros <= due_through(now))
+    }
+
     fn refusal_retry_at(&mut self, reason: Failure, now: i64) -> i64 {
         if let Some(retry_at) = self
             .failures
@@ -716,11 +762,26 @@ fn legacy_pass(
     }
 }
 
+fn due_through(now: i64) -> i64 {
+    now.saturating_add(DUE_TOLERANCE_MICROS)
+}
+
+fn next_think(planned: i64, now: i64) -> i64 {
+    // Skip missed turns without moving the bot's one-second cadence to the pass start.
+    let elapsed = due_through(now).saturating_sub(planned).max(0);
+    let intervals = elapsed / INTERVAL + 1;
+    planned.saturating_add(intervals.saturating_mul(INTERVAL))
+}
+
 fn due_batch(ctx: &ReducerContext, now: i64) -> Vec<PlayerbotsBot> {
     let mut companions = Vec::with_capacity(COMPANION_BATCH_LIMIT);
     let mut combat = Vec::with_capacity(COMBAT_BATCH_LIMIT);
     let mut background = Vec::with_capacity(BATCH_LIMIT);
-    let due = ctx.db.pkg_playerbots_bot().by_due().filter(..=now);
+    let due = ctx
+        .db
+        .pkg_playerbots_bot()
+        .by_due()
+        .filter(..=due_through(now));
     for bot in super::ordered::first(due, DUE_SCAN_LIMIT, |bot| (bot.next_think_micros, bot.id)) {
         let companion = companions.len() < COMPANION_BATCH_LIMIT
             && bot.controller == Controller::Cohort
@@ -804,12 +865,16 @@ pub(super) fn pass(ctx: &ReducerContext) {
     let now = ctx.timestamp.to_micros_since_unix_epoch();
     let bots = ctx.db.pkg_playerbots_bot();
     let due = due_batch(ctx, now);
-    let guids = due.iter().map(|b| b.character_guid).collect();
-    let count = due.len();
+    let mut guids = Vec::with_capacity(due.len());
     let mut batch = Batch::default();
     for mut bot in due {
         let mut state = PlayerbotsRunner::load(ctx, bot.character_guid)
             .unwrap_or_else(|| PlayerbotsRunner::initial(bot.character_guid, now));
+        // The first turn has an explicit start time. Only recurring turns tolerate jitter.
+        if bot.next_think_micros > now && state.chosen.is_none() {
+            continue;
+        }
+        guids.push(bot.character_guid);
         if crate::actor::sessionless_action_gate(ctx, bot.character_guid).is_err() {
             if matches!(bot.controller, Controller::Legacy | Controller::Cohort) {
                 stop(ctx, bot.character_guid, &mut state);
@@ -873,7 +938,7 @@ pub(super) fn pass(ctx: &ReducerContext) {
         bot.next_think_micros = if bot.controller == Controller::Frozen {
             i64::MAX
         } else {
-            now.saturating_add(INTERVAL)
+            next_think(bot.next_think_micros, now)
         };
         bots.id().update(bot);
     }
@@ -886,7 +951,7 @@ pub(super) fn pass(ctx: &ReducerContext) {
     let row = PlayerbotsScheduler {
         id: 0,
         observed_micros: now,
-        processed: count as u32,
+        processed: guids.len() as u32,
         processed_guids: guids,
         excess_due: deferred.is_some(),
         oldest_deferred_lag_micros: deferred.map_or(0, |due| now.saturating_sub(due).max(0)),
@@ -1422,6 +1487,7 @@ fn observe(
             state.last_outcome = RunnerOutcome::Cancelled;
         }
     }
+    let retry = state.range_retry();
     if let Some(fg) = &mut state.foreground {
         match &mut fg.running {
             Running::Movement(MovementRun {
@@ -1432,7 +1498,9 @@ fn observe(
                 let at = crate::actor::position(ctx, me);
                 let advanced = (at.x - *from_x).powi(2) + (at.y - *from_y).powi(2) > 0.05 * 0.05;
                 let arrived = distance(ctx, me, destination) <= 2.05;
-                if advanced || arrived {
+                // A close object can fail the sight check. Arrival alone cannot clear that refusal.
+                let closing_in = retry.is_some_and(|retry| retry.is_approach(fg.candidate));
+                if advanced || (arrived && !closing_in) {
                     state.last_stall_check_micros = now;
                     state.retry_count = 0;
                     state.movement_progress = Some(MovementProgress {
@@ -2045,7 +2113,7 @@ fn run(
     let mut travel_action = node(Action::Move(MoveTarget::Home), Reason::ReturnHome, 100);
     travel_action.readiness = if !partition_ok {
         Readiness::Refused
-    } else if state.next_eligible_micros > now {
+    } else if !state.travel_ready(now) {
         Readiness::NotBefore(state.next_eligible_micros)
     } else {
         Readiness::Ready
@@ -2312,7 +2380,7 @@ fn run(
                         &mut rotation,
                         &me,
                         plan,
-                        state.objective_sequence,
+                        &state,
                         !at_destination,
                         travel_action.clone(),
                     ) {
@@ -2893,7 +2961,15 @@ fn run(
         }
         #[cfg(feature = "debug_reducers")]
         profile.phase("execute");
-        execute(ctx, &me, &destination, candidate, &mut state, now);
+        execute(
+            ctx,
+            &me,
+            &destination,
+            candidate,
+            &mut state,
+            now,
+            retained_quest.as_ref(),
+        );
     } else if let Some(reason) = decision.refusals.first() {
         state.failure(Failure::Decision(*reason), now);
     }
@@ -2908,6 +2984,7 @@ fn execute(
     candidate: Candidate,
     state: &mut PlayerbotsRunner,
     now: i64,
+    quest: Option<&super::quest_catalog::PlayerbotsQuestObjective>,
 ) {
     match candidate.id.action {
         Action::Hold => {
@@ -3169,33 +3246,35 @@ fn execute(
         | Action::TurnInQuest(_)
         | Action::LootCreature(_)
         | Action::UseGameObject(_)
-        | Action::LootGameObject(_)) => match super::quest_loop::execute(ctx, me.guid, action) {
-            super::quest_loop::StepResult::Completed => {
-                state.last_outcome = RunnerOutcome::Accepted;
-                state.retry_count = 0;
-                state.retry_candidate = None;
-                if let Some(objective) = &mut state.objective {
-                    if objective.kind != ObjectiveKind::Quest {
-                        objective.last_verified_progress_micros = Some(now);
+        | Action::LootGameObject(_)) => {
+            match super::quest_loop::execute(ctx, me.guid, action, quest) {
+                super::quest_loop::StepResult::Completed => {
+                    state.last_outcome = RunnerOutcome::Accepted;
+                    state.retry_count = 0;
+                    state.retry_candidate = None;
+                    if let Some(objective) = &mut state.objective {
+                        if objective.kind != ObjectiveKind::Quest {
+                            objective.last_verified_progress_micros = Some(now);
+                        }
                     }
                 }
-            }
-            super::quest_loop::StepResult::Waiting => {
-                state.last_outcome = RunnerOutcome::Waiting;
-            }
-            super::quest_loop::StepResult::Refused(reason) => {
-                if state.retry_candidate != Some(candidate.id) {
-                    state.retry_count = 0;
+                super::quest_loop::StepResult::Waiting => {
+                    state.last_outcome = RunnerOutcome::Waiting;
                 }
-                state.failure(Failure::ActionRefused(reason), now);
-                state.retry_candidate = Some(candidate.id);
-                state.next_eligible_micros = now.saturating_add(if state.retry_count >= 3 {
-                    DEFER_INTERVAL
-                } else {
-                    INTERVAL * i64::from(state.retry_count)
-                });
+                super::quest_loop::StepResult::Refused(reason) => {
+                    if state.retry_candidate != Some(candidate.id) {
+                        state.retry_count = 0;
+                    }
+                    state.failure(Failure::ActionRefused(reason), now);
+                    state.retry_candidate = Some(candidate.id);
+                    state.next_eligible_micros = now.saturating_add(if state.retry_count >= 3 {
+                        DEFER_INTERVAL
+                    } else {
+                        INTERVAL * i64::from(state.retry_count)
+                    });
+                }
             }
-        },
+        }
     }
 }
 
@@ -3223,7 +3302,7 @@ pub(super) fn fixture_refuse_quest_candidate(
     };
     state.chosen = Some(candidate);
     let now = ctx.timestamp.to_micros_since_unix_epoch();
-    execute(ctx, &me, &destination, candidate, &mut state, now);
+    execute(ctx, &me, &destination, candidate, &mut state, now, None);
     if !matches!(
         state.last_outcome,
         RunnerOutcome::Refused(Failure::ActionRefused(_))
@@ -3318,3 +3397,43 @@ crate::game_hook!(on_group_invite, fn playerbots_auto_accept(ctx, payload) {
         ),
     }
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_passes_keep_the_planned_interval() {
+        let mut planned = INTERVAL;
+        for (turn, early) in [13, 50_000, 1, 0].into_iter().enumerate() {
+            let now = (turn as i64 + 1) * INTERVAL - early;
+            assert!(planned <= due_through(now));
+            planned = next_think(planned, now);
+            assert_eq!(planned, (turn as i64 + 2) * INTERVAL);
+            assert!(planned > due_through(now));
+        }
+        assert!(due_through(planned - 50_001) < planned);
+        assert_eq!(next_think(i64::MAX, planned), i64::MAX);
+    }
+
+    #[test]
+    fn travel_tolerates_tick_jitter_but_respects_deferral() {
+        let mut state = PlayerbotsRunner::initial(1, 0);
+        state.next_eligible_micros = INTERVAL;
+        assert!(state.travel_ready(INTERVAL - 13));
+        state.next_eligible_micros = DEFER_INTERVAL;
+        assert!(!state.travel_ready(DEFER_INTERVAL - 13));
+    }
+
+    #[test]
+    fn late_passes_keep_the_original_deadline_and_skip_missed_turns() {
+        let mut planned = 0;
+        for now in [692_977, 1_692_469, 2_567_952] {
+            assert!(planned <= due_through(now));
+            planned = next_think(planned, now);
+            assert!(planned > due_through(now));
+        }
+        assert_eq!(planned, 3 * INTERVAL);
+        assert_eq!(next_think(1, 5_600_000), 6_000_001);
+    }
+}

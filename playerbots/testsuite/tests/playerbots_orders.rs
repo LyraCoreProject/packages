@@ -436,8 +436,15 @@ fn playerbots_companions_receive_turns_without_starving_older_background_work() 
                 "companion {guid} missed turn {turn} behind older background work"
             );
         }
-        let scheduler = node.query_rows("SELECT processed FROM pkg_playerbots_scheduler");
-        assert!(scheduler[0]["processed"].parse::<usize>().unwrap() <= 256);
+        let scheduler =
+            node.query_rows("SELECT processed, observed_micros FROM pkg_playerbots_scheduler");
+        let processed = scheduler[0]["processed"].parse::<usize>().unwrap();
+        assert!(processed <= 256);
+        let observed = node.query_rows(&format!(
+            "SELECT character_guid FROM pkg_playerbots_runner WHERE observed_micros = {}",
+            scheduler[0]["observed_micros"]
+        ));
+        assert_eq!(observed.len(), processed, "a bot ran twice in pass {turn}");
         let remaining = node.query_rows(
             "SELECT character_guid FROM pkg_playerbots_bot WHERE next_think_micros = 1",
         );
