@@ -1511,12 +1511,46 @@ fn observe_until_complete(node: &Standalone, guid: &str) -> JourneyObservation {
     }
 }
 
+fn journey_attack_range(node: &Standalone, guid: &str) -> f32 {
+    use lyracore_shared::spell::taxonomy::{E_DAMAGE, T_TARGET_ENEMY};
+
+    // Keep the ten-yard approach for melee. Heals and buffs do not extend attack range.
+    const MELEE_APPROACH: f32 = 10.0;
+    let known = node.query_rows(&format!(
+        "SELECT spell_id FROM game_player_spell WHERE character_guid = {guid}"
+    ));
+    let attacks = node.query_rows(&format!(
+        "SELECT spell_id FROM game_spell_effect WHERE kind = {E_DAMAGE} AND target = {T_TARGET_ENEMY}"
+    ));
+    let mut range = MELEE_APPROACH;
+    for spell in known {
+        if attacks
+            .iter()
+            .any(|effect| effect["spell_id"] == spell["spell_id"])
+        {
+            let id = spell["spell_id"].parse::<u32>().unwrap();
+            let sql = format!("SELECT range_yd FROM game_spell WHERE spell_id = {id}");
+            range = range.max(query_one(node, &sql)["range_yd"].parse().unwrap());
+        }
+    }
+    range
+}
+
 fn assert_complete(
     node: &Standalone,
     guid: &str,
+    staged: &serde_json::Value,
     begun: &serde_json::Value,
     observation: &JourneyObservation,
 ) {
+    let nearest_target_x = staged["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| json_f32(&target["x"]))
+        .reduce(f32::min)
+        .unwrap();
+    let attack_range = journey_attack_range(node, guid);
     let complete = serde_json::json!({
         "journey": query_one(node, &format!("SELECT * FROM pkg_playerbots_acceptance_journey WHERE character_guid = {guid}")),
         "combat_fault": query_one(node, &format!("SELECT * FROM pkg_playerbots_acceptance_combat_fault WHERE character_guid = {guid}")),
@@ -1543,6 +1577,8 @@ fn assert_complete(
         "dead_quest_targets": &observation.dead_quest_targets,
         "loot_sources": &observation.loot_sources,
         "max_x": observation.max_x,
+        "nearest_target_x": nearest_target_x,
+        "attack_range": attack_range,
     });
     save(node, "whole-journey-complete", complete.clone());
     assert_eq!(complete["journey"], begun["journey"], "{complete}");
@@ -1551,7 +1587,10 @@ fn assert_complete(
     assert_missing_target_fault_complete(&complete);
     assert_unreachable_giver_fault_complete(&complete);
     assert_admission_fault_complete(&complete);
-    assert!(observation.max_x > 1_350.0, "{complete}");
+    assert!(
+        observation.max_x > nearest_target_x - attack_range,
+        "{complete}"
+    );
     assert!(
         complete["provisioning"]["history"]
             .as_str()
@@ -1677,7 +1716,7 @@ fn run_whole_journey(case: JourneyCase) {
     assert_staged(&node, &guid, case, &staged);
     let begun = begin_and_observe_first_decision(&node, &guid, case);
     let observation = observe_until_complete(&node, &guid);
-    assert_complete(&node, &guid, &begun, &observation);
+    assert_complete(&node, &guid, &staged, &begun, &observation);
 }
 
 fn active_fight(node: &Standalone, guid: &str, reason: &str) -> Option<(i64, u64)> {
